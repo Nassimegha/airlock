@@ -5,3 +5,4 @@ export * from './rehydrate';
 export * from './leakCheck';
 export * from './router';
 export * from './nanoMask';
+export * from './firebase';

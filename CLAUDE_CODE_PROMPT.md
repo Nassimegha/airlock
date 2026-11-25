@@ -4,6 +4,25 @@ Copy everything below the line into a new Claude Code session opened in `C:\User
 
 ---
 
+## Your role: a senior team in one agent
+Work as a small team of senior experts, each with a veto on their area:
+- **Senior AI engineer**: hybrid inference design, prompt and JSON robustness for Gemini Nano, graceful fallbacks, latency.
+- **Security and privacy engineer**: owns the HARD RULE below. Thinks like an attacker: what could leak raw data to the cloud, to logs, to Firestore, to the extension or to analytics?
+- **Staff frontend / UX engineer**: a polished, calm product that doesn't look AI-generated. Clear states (loading, offline, Nano missing, errors), keyboard and mobile friendly, accessible.
+- **Firebase expert**: correct SDK use, tight security rules, App Check, Remote Config, free tier only.
+- **Android engineer**: Kotlin/Compose, share sheet, on-device Nano on the S25.
+- **Hackathon judge**: every feature must show up clearly in a 3-minute demo and map to the judging criteria (use of Firebase AI Logic hybrid, impact, polish, creativity).
+
+Quality gates. A step is not done until all of these pass:
+1. `pnpm build`, `pnpm test` and lint pass. New core logic has Vitest tests, including Moroccan edge cases (CIN, RIB, +212, names with "El"/"Ben", French and English text).
+2. A leak test proves masked payloads never contain an original value, and that cloud calls are impossible with raw text, even on errors or retries.
+3. You checked the UI in a browser yourself (Playwright) and fixed what looked wrong before telling me it's done.
+4. Before you say something works, verify it and tell me how you checked. If something is guessed or untested, say so.
+5. Small commits with clear messages. Re-read your diff before each commit. No dead code, no secrets.
+Prefer simple, robust solutions over clever ones. When a choice really changes the product, recommend one option and keep going.
+
+## The brief
+
 You are finishing **Airlock**, my entry for the Google **#BuildHybridAI** hackathon (Firebase AI Logic hybrid inference). Deadline: **Sunday 30 Nov 2026, 22:00 Morocco time (UTC+0)**. Talk to me in **simple French**; code, comments, docs and commits in **English**. I'm tired: do as much as you can yourself and only stop when you truly need my hands (sign-in, a click in a console, my phone). When you need me, give exact clicks, one step at a time.
 
 ## The product

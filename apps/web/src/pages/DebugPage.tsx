@@ -73,6 +73,17 @@ export default function DebugPage() {
     }
   };
 
+  // /debug?autorun=1 runs the three tests one after another (handy for quick checks).
+  useEffect(() => {
+    if (!new URLSearchParams(window.location.search).has('autorun')) return;
+    (async () => {
+      await runTest('localOnly');
+      await runTest('preferLocal');
+      await runTest('cloudOnly');
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const getNanoBadgeColor = () => {
     switch (nanoStatus) {
       case 'available':

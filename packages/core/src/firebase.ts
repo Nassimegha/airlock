@@ -66,7 +66,9 @@ if (typeof window !== 'undefined' && recaptchaKey) {
   try {
     const isDev = (import.meta as any).env?.DEV;
     if (isDev && typeof self !== 'undefined') {
-      (self as any).FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+      // A fixed token from .env (registered in App Check â†’ Manage debug tokens)
+      // avoids re-registering a new random token for every browser profile.
+      (self as any).FIREBASE_APPCHECK_DEBUG_TOKEN = getEnv('VITE_APPCHECK_DEBUG_TOKEN') || true;
     }
     appCheck = initializeAppCheck(app, {
       provider: new ReCaptchaEnterpriseProvider(recaptchaKey),
@@ -100,7 +102,7 @@ if (typeof window !== 'undefined') {
     remoteConfig = getRemoteConfig(app);
     remoteConfig.settings.minimumFetchIntervalMillis = isDev ? 60000 : 3600000;
     remoteConfig.defaultConfig = {
-      cloud_model: 'gemini-2.5-flash',
+      cloud_model: 'gemini-3.5-flash-lite',
       router_mode: 'auto',
       masked_entity_types: 'PERSON,ORG,HEALTH,ADDRESS,ID,MONEY,PHONE,EMAIL,IBAN,CIN,RIB',
       feature_outbox: true,
@@ -124,7 +126,7 @@ export interface HybridModels {
 
 export function getModels(
   aiService: AIInstance = ai,
-  cloudModel: string = 'gemini-2.5-flash'
+  cloudModel: string = 'gemini-3.5-flash-lite'
 ): HybridModels {
   const localOnly = getGenerativeModel(aiService, {
     mode: InferenceMode.ONLY_ON_DEVICE,

@@ -85,7 +85,7 @@ function tryParse(s: string): unknown {
 /** Parses Nano output: plain JSON, fenced JSON, JSON with prose around it, trailing commas, single quotes... */
 export function parseNanoJson(raw: string): NanoItem[] {
   if (!raw) return [];
-  let s = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+  const s = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
   const first = s.indexOf('[');
   const last = s.lastIndexOf(']');
   const candidates: string[] = [];

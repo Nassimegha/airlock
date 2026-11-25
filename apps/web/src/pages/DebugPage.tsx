@@ -75,7 +75,6 @@ export default function DebugPage() {
       await runTest('preferLocal');
       await runTest('cloudOnly');
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const getNanoBadgeColor = () => {

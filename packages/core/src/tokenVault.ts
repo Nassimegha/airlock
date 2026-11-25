@@ -46,7 +46,7 @@ export function normalizeValue(type: EntityType, text: string): string {
     case 'ID':
       return t.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
     case 'MONEY':
-      return t.replace(/[\s  ]/g, '').toUpperCase();
+      return t.replace(/[\s\u00A0\u202F]/g, '').toUpperCase();
     case 'EMAIL':
       return t.toLowerCase();
     default:
@@ -130,7 +130,7 @@ export class TokenVault {
 
     for (const { d, i } of order) {
       const key = `${keyType(d.type)}:${normalizeValue(d.type, d.text)}`;
-      let entry: VaultEntry | undefined = this.byKey.get(key) ?? this.findAlias(d);
+      const entry: VaultEntry | undefined = this.byKey.get(key) ?? this.findAlias(d);
       if (entry) {
         this.attach(entry, d.text, key);
         tokens[i] = entry.token;

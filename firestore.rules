@@ -1,0 +1,80 @@
+rules_version = '2';
+
+// Airlock Firestore rules.
+// - Only signed-in members of a team (uid in memberUids) can read/write the team and its subcollections.
+// - Receipts are create-only, must have piiSent == 0 and can never carry raw text.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isMember(teamId) {
+      return signedIn()
+        && request.auth.uid in get(/databases/$(database)/documents/teams/$(teamId)).data.memberUids;
+    }
+
+    // Field names that could hold raw sensitive text are forbidden everywhere.
+    function noRawText(d) {
+      return !d.keys().hasAny(['text', 'raw', 'content', 'rawText', 'originalText', 'prompt', 'payload', 'answer', 'value']);
+    }
+
+    function validReceipt(d) {
+      return d.keys().hasAll(['createdAt', 'surface', 'route', 'entityCounts', 'piiSent', 'payloadSha256', 'latencyMs', 'protectionLevel', 'uid'])
+        && d.keys().hasOnly(['createdAt', 'surface', 'route', 'entityCounts', 'piiSent', 'payloadSha256', 'latencyMs', 'protectionLevel', 'model', 'grounded', 'queuedOffline', 'uid', 'demo'])
+        && noRawText(d)
+        && d.piiSent == 0
+        && d.surface in ['web', 'extension', 'android']
+        && d.route in ['local', 'cloud']
+        && d.protectionLevel in ['full', 'basic']
+        && d.payloadSha256 is string && d.payloadSha256.matches('^[0-9a-f]{64}$')
+        && d.entityCounts is map && d.entityCounts.size() <= 20
+        && d.latencyMs is number && d.latencyMs >= 0
+        && d.createdAt is timestamp && d.createdAt <= request.time
+        && d.uid == request.auth.uid
+        && (!('model' in d) || (d.model is string && d.model.size() <= 80));
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['teamId', 'updatedAt'])
+        && request.resource.data.teamId is string;
+      allow delete: if false;
+    }
+
+    match /teams/{teamId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.memberUids;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['name', 'createdAt', 'memberUids'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 120
+        && request.resource.data.memberUids == [request.auth.uid];
+      allow update: if signedIn() && request.auth.uid in resource.data.memberUids
+        && request.resource.data.keys().hasOnly(['name', 'createdAt', 'memberUids'])
+        && request.auth.uid in request.resource.data.memberUids;
+      allow delete: if false;
+
+      match /policies/{policyId} {
+        allow read: if isMember(teamId);
+        allow create, update: if isMember(teamId)
+          && request.resource.data.keys().hasOnly(['name', 'customTerms', 'entityTypes', 'updatedAt', 'updatedBy'])
+          && request.resource.data.customTerms is list && request.resource.data.customTerms.size() <= 200
+          && request.resource.data.entityTypes is list && request.resource.data.entityTypes.size() <= 20
+          && request.resource.data.updatedBy == request.auth.uid;
+        allow delete: if false;
+      }
+
+      match /receipts/{receiptId} {
+        allow read: if isMember(teamId);
+        allow create: if isMember(teamId) && validReceipt(request.resource.data);
+        allow update, delete: if false;
+      }
+    }
+
+    // Everything else is closed.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

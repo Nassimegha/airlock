@@ -20,6 +20,11 @@ Your job is the **simple setup only**: structure, config, empty UI with mock dat
 
 ## Task 0 — [USER] Firebase console (ask the user to do this first)
 
+> **Status (done by Claude via CLI, 25 Nov):** project `airlock-hybrid-2a1e8` exists, Firebase CLI is logged in, `.firebaserc` points to it.
+> Done: APIs enabled (Firestore, Auth, App Check, reCAPTCHA Enterprise, Remote Config, AI Logic, Gemini API, Play Integrity); Firestore `(default)` created in `eur3`; Android app `com.airlock.app` created (`google-services.json` saved at repo root, git-ignored, copy it to `apps/android/app/` in Task G); reCAPTCHA Enterprise key created (localhost, *.web.app, *.firebaseapp.com) and registered in App Check for `airlock-web`; Play Integrity registered for Android.
+> `.env` with all `VITE_*` values (incl. `VITE_RECAPTCHA_ENTERPRISE_KEY`) is written at the repo root and in `apps/web/.env` and `apps/extension/.env`. **Do not ask the user for these values again.**
+> Remaining for the user, in the console: Authentication → Google → Enable (step 3) and AI Logic → Get started → Gemini Developer API (step 2) if not done yet.
+
 Ask the user to do these steps, one at a time, and to paste the `firebaseConfig` block back to you:
 
 1. https://console.firebase.google.com → **Create a project** → name `airlock-hybrid` (Google Analytics: off).
@@ -168,7 +173,7 @@ When everything below is checked, tell the user (in French): "La mise en place e
 
 ## Progress (tick as you go)
 
-- [ ] Task 0 — Firebase console (user)
+- [x] Task 0 — Firebase console (done via CLI, except Google sign-in + AI Logic console clicks)
 - [x] Task A — monorepo structure
 - [ ] Task B — Firebase wiring + /debug + Nano flag + App Check debug token
 - [ ] Task C — Firestore schema, rules, seed

@@ -22,8 +22,11 @@ Quality gates. A step is not done until all of these pass:
 Prefer simple, robust solutions over clever ones. When a choice really changes the product, recommend one option and keep going.
 
 ## Effort level: automatic, never ask me to switch
-This main session runs at **medium** effort. Do the easy work yourself: Task C (Firestore schema, seed, hooks), Task D and E UI shells, deploy, README, docs, small fixes.
-For every **hard** task, delegate automatically with the Agent tool to the subagent **`airlock-hard`** (`.claude/agents/airlock-hard.md`, Opus 5.5 at max effort): Firestore security rules, the masking engine (regexMask, nanoMask, tokenVault, rehydrate, leakCheck), the router and cloud call, the extension paste-warning wiring, Android on-device Nano, and the final full review + leak test. Give it one scoped task at a time with the file paths, then check its report and its diff before moving on. Never ask me to change the effort level.
+This main session runs at **medium** effort. Pick the level for each task yourself, using three tiers:
+- **medium, do it yourself:** Task C (Firestore schema, seed, hooks), Task D and E UI shells, deploy, README, docs, small fixes.
+- **high, delegate to `airlock-high`** (`.claude/agents/airlock-high.md`, Opus 5.5, effort high): extension logic (side panel state, context menu, messaging), Remote Config wiring, receipts and audit dashboard data, offline outbox UI, UI polish passes, extra tests.
+- **max, delegate to `airlock-hard`** (`.claude/agents/airlock-hard.md`, Opus 5.5, effort max): Firestore security rules, the masking engine (regexMask, nanoMask, tokenVault, rehydrate, leakCheck), the router and cloud call, the extension paste-warning wiring, Android on-device Nano, and the final full review + leak test.
+If a task is in between, pick the higher tier: anything that touches what can leak to the cloud is max. Delegate with the Agent tool, one scoped task at a time with file paths, then check the report and the diff before moving on. Never ask me to change the effort level.
 
 ## The brief
 

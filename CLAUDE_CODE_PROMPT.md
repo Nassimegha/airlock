@@ -21,6 +21,12 @@ Quality gates. A step is not done until all of these pass:
 5. Small commits with clear messages. Re-read your diff before each commit. No dead code, no secrets.
 Prefer simple, robust solutions over clever ones. When a choice really changes the product, recommend one option and keep going.
 
+## Effort level (you can't change it yourself, so ask me)
+Before starting each task, check that the effort level fits. If it doesn't, **stop and tell me in French the exact command to type**, e.g. « Tape `/effort max` puis écris "continue". » Then wait.
+- `/effort medium`: Task C (Firestore schema, seed, hooks), Task D and E UI shells, deploy, README, docs, small fixes.
+- `/effort max`: Firestore security rules, the masking engine (regexMask, nanoMask, tokenVault, rehydrate, leakCheck), the router and cloud call, extension paste-warning wiring, Android on-device Nano, and the final full review + leak test before submission.
+Group tasks so I switch as rarely as possible.
+
 ## The brief
 
 You are finishing **Airlock**, my entry for the Google **#BuildHybridAI** hackathon (Firebase AI Logic hybrid inference). Deadline: **Sunday 30 Nov 2026, 22:00 Morocco time (UTC+0)**. Talk to me in **simple French**; code, comments, docs and commits in **English**. I'm tired: do as much as you can yourself and only stop when you truly need my hands (sign-in, a click in a console, my phone). When you need me, give exact clicks, one step at a time.

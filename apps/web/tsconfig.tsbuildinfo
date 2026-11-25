@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/main.tsx","./src/pages/debugpage.tsx"],"version":"5.9.3"}
+{"root":["./src/app.tsx","./src/main.tsx","./src/components/kpitile.tsx","./src/components/layout.tsx","./src/components/payloaddrawer.tsx","./src/components/signingate.tsx","./src/components/statusbar.tsx","./src/lib/hooks.ts","./src/lib/session.tsx","./src/lib/useairlock.ts","./src/pages/audit.tsx","./src/pages/debugpage.tsx","./src/pages/landing.tsx","./src/pages/team.tsx","./src/pages/workspace.tsx"],"version":"5.9.3"}

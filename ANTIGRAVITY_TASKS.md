@@ -176,8 +176,8 @@ When everything below is checked, tell the user (in their chat language) that se
 - [x] Task 0 — Firebase console (done via CLI, except Google sign-in + AI Logic console clicks)
 - [x] Task A — monorepo structure
 - [x] Task B — Firebase wiring + /debug + App Check debug token (cloud OK; Nano to confirm in the user's Chrome)
-- [ ] Task C — Firestore schema, rules, seed
-- [ ] Task D — web UI shell
+- [x] Task C — Firestore schema, rules, seed
+- [x] Task D — web UI shell
 - [ ] Task E — extension UI shell (loaded in Chrome)
 - [ ] Task F — deploy + PLAN.md / CLAUDE.md / README.md
 - [ ] Task G — Android app (S25 Nano test reported)

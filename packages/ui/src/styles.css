@@ -1,0 +1,65 @@
+@import '@fontsource-variable/inter';
+@import '@fontsource/jetbrains-mono/400.css';
+@import '@fontsource/jetbrains-mono/600.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background: #121418;
+  color: #edeae3;
+  font-family: 'Inter Variable', Inter, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+@layer components {
+  .panel {
+    @apply rounded-2xl border border-ink-700 bg-ink-900 shadow-panel;
+  }
+  .label {
+    @apply text-[13px] font-medium text-ink-300;
+  }
+  .field {
+    @apply w-full rounded-xl border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100 placeholder:text-ink-500
+      outline-none transition focus:border-ink-500 focus:ring-2 focus:ring-seal/20;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition
+      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-seal/60 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply btn bg-ink-100 text-ink-950 hover:bg-white;
+  }
+  .btn-ghost {
+    @apply btn border border-ink-700 bg-ink-900 text-ink-200 hover:border-ink-600 hover:bg-ink-850;
+  }
+  /* The airlock "hazard tag": a masked value. */
+  .token {
+    @apply inline-flex items-center rounded-[5px] border border-signal/40 bg-signal-deep px-1 font-mono text-[0.82em]
+      font-semibold leading-[1.45] text-signal;
+    background-image: repeating-linear-gradient(-45deg, rgba(232, 197, 71, 0.16) 0 3px, transparent 3px 7px);
+    background-size: 7px 100%;
+    background-repeat: no-repeat;
+    padding-left: 10px;
+  }
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #3a404b transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

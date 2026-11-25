@@ -10,6 +10,9 @@
   },
   "dependencies": {
     "@airlock/core": "workspace:*",
+    "@airlock/ui": "workspace:*",
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
     "lucide-react": "^0.475.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"

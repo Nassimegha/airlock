@@ -15,6 +15,7 @@ import {
   query,
   orderBy,
   limit,
+  onSnapshot,
   serverTimestamp,
   Timestamp,
   writeBatch,
@@ -37,6 +38,33 @@ export const receiptsQuery = (teamId: string, max = 50) =>
   query(collection(db, 'teams', teamId, 'receipts'), orderBy('createdAt', 'desc'), limit(max)) as Query<
     Omit<PrivacyReceipt, 'id'>
   >;
+
+/** Live policy updates. Returns an unsubscribe function. */
+export function watchPolicy(
+  teamId: string,
+  next: (policy: Omit<TeamPolicy, 'id'> | null) => void,
+  onError?: (code: string) => void
+): () => void {
+  return onSnapshot(
+    policyRef(teamId),
+    (snap) => next(snap.exists() ? snap.data() : null),
+    (err) => onError?.(err.code)
+  );
+}
+
+/** Live list of the latest receipts. Returns an unsubscribe function. */
+export function watchReceipts(
+  teamId: string,
+  next: (rows: (Omit<PrivacyReceipt, 'id'> & { id: string; demo?: boolean })[]) => void,
+  onError?: (code: string) => void,
+  max = 50
+): () => void {
+  return onSnapshot(
+    receiptsQuery(teamId, max),
+    (snap) => next(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+    (err) => onError?.(err.code)
+  );
+}
 
 /** Returns the user's team id, creating a demo team + default policy on first sign-in. */
 export async function ensureUserTeam(uid: string): Promise<string> {

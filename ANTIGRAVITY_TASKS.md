@@ -169,7 +169,7 @@ When everything below is checked, tell the user (in French): "La mise en place e
 ## Progress (tick as you go)
 
 - [ ] Task 0 — Firebase console (user)
-- [ ] Task A — monorepo structure
+- [x] Task A — monorepo structure
 - [ ] Task B — Firebase wiring + /debug + Nano flag + App Check debug token
 - [ ] Task C — Firestore schema, rules, seed
 - [ ] Task D — web UI shell

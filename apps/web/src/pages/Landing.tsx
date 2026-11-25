@@ -10,11 +10,11 @@ const STEPS = [
     tone: 'text-seal',
     body: (
       <>
-        <span className="token">PERSON_1</span>, CIN <span className="token">CIN_1</span>, called from{' '}
-        <span className="token">PHONE_1</span> about his <span className="token">HEALTH_1</span>.
+        <span className="token">PERSON_1</span>, born <span className="token">DATE_1</span>, called from <span className="token">PHONE_1</span>{' '}
+        about her <span className="token">HEALTH_1</span>.
       </>
     ),
-    note: 'Names, Moroccan CIN, RIB, IBAN, +212 phones, health data, amounts and your team terms become tokens.',
+    note: 'Names, national IDs, passports, bank accounts, cards, phones, health data, amounts and your team terms become tokens.',
   },
   {
     n: '02',
@@ -23,8 +23,8 @@ const STEPS = [
     tone: 'text-sky',
     body: (
       <>
-        Dear <span className="token">PERSON_1</span>, we are sorry to hear about your <span className="token">HEALTH_1</span>. Here are the next
-        steps…
+        Dear <span className="token">PERSON_1</span>, thank you for letting us know about your <span className="token">HEALTH_1</span>. Here are
+        the next steps…
       </>
     ),
     note: 'Cloud Gemini only ever sees tokens. A leak check runs on every payload; if it fails, nothing is sent.',
@@ -34,7 +34,7 @@ const STEPS = [
     title: 'Restore',
     where: 'On your device',
     tone: 'text-seal',
-    body: <>Dear Youssef Benali, we are sorry to hear about your diabetes. Here are the next steps…</>,
+    body: <>Dear Sarah Mitchell, thank you for letting us know about your asthma. Here are the next steps…</>,
     note: 'Tokens are swapped back with the real values locally. A privacy receipt keeps counts and a hash, never text.',
   },
 ];
@@ -105,8 +105,9 @@ export default function Landing() {
               <li className="flex gap-3">
                 <Globe className="mt-1 h-4 w-4 shrink-0 text-signal" aria-hidden />
                 <span>
-                  <b className="font-medium text-ink-100">Works on any device.</b> Without Nano, rules still mask IDs, phones, emails and bank numbers
-                  (Basic protection). Offline, masked requests wait in an outbox.
+                  <b className="font-medium text-ink-100">Works on any device, in any country.</b> Without Nano, rules still mask IDs, phones, emails,
+                  cards and bank numbers (Basic protection), with locale packs for the US, UK, EU, France, Morocco and India. Offline, masked
+                  requests wait in an outbox.
                 </span>
               </li>
             </ul>

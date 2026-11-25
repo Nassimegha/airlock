@@ -50,7 +50,7 @@ export default function PayloadDrawer({ output, onClose }: { output: RunOutput; 
             {output.leak.ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> : <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />}
             <div>
               {output.leak.ok
-                ? 'Leak check passed: no original value and no ID, phone, email or bank pattern in the payload.'
+                ? 'Leak check passed: no original value and no ID, phone, email, card or bank pattern in the payload.'
                 : `Leak check failed (${output.leak.findings.length} finding${output.leak.findings.length > 1 ? 's' : ''}). Nothing was sent.`}
               {output.remediated > 0 && (
                 <div className="mt-1 text-ink-300">

@@ -1,0 +1,41 @@
+# Airlock plan
+
+Status as of 25 Nov 2026 (night). `[x]` done and verified, `[~]` done but not verified on real hardware, `[ ]` to do.
+
+## Core logic (`packages/core`)
+- [x] `regexMask`: Moroccan + international patterns, team custom terms, overlap resolution
+- [x] `nanoMask`: `ONLY_ON_DEVICE`, structured JSON `[{type,text}]`, robust parsing, span location, chunking, timeout
+- [x] `tokenVault`: stable tokens, alias merging ("Benali" → token of "Youssef Benali")
+- [x] `rehydrate`: tolerant to `[PERSON_1]` / `PERSON_1` / `[person 1]` variants
+- [x] `leakCheck` + `sanitizePayload`: no original value, no structured pattern, no custom term in any payload
+- [x] `router`: local vs cloud vs outbox vs blocked, with a one-line reason
+- [x] Cloud call on masked text only, Google Search grounding with automatic retry without it
+- [x] Offline outbox (IndexedDB, masked payloads only, leak-checked again before sending)
+- [x] Privacy receipts to Firestore (counts + SHA-256 only, validated by rules)
+- [x] Remote Config live updates (`cloud_model`, `router_mode`, ...)
+
+## Universal positioning (locale packs)
+- [ ] Country patterns moved into locale packs (`US`, `UK`, `EU`, `FR`, `MA`, `IN`), generic entity types
+- [ ] International samples (US clinic note, UK HR case, EU law-firm memo) and demo team "Meridian Legal Partners"
+- [ ] Team policy `locales[]` (rules + UI), copy in web/extension/README is country-neutral
+
+## Web app (`apps/web`)
+- [x] Landing, workspace (`/app`), team policy (`/team`), audit dashboard (`/audit`), `/debug`
+- [x] Workspace wired to the real pipeline; verified in Playwright: mask → cloud → restore (Basic protection)
+- [~] Full protection with Gemini Nano: to verify in the user's Chrome (Playwright cannot run Nano)
+- [~] Sign-in, team policy save and receipts: to verify signed in (Google popup needs the user)
+- [ ] Deploy to https://airlock-hybrid-2a1e8.web.app (`pnpm deploy`)
+
+## Chrome extension (`apps/extension`)
+- [ ] Side panel wired to the pipeline, context menu "Protect with Airlock"
+- [ ] Paste warning toast on chatgpt.com, gemini.google.com, claude.ai (local detection only)
+- [ ] Loaded unpacked in the user's Chrome and tested
+
+## Android (`apps/android`, Task G)
+- [ ] Compose app `com.airlock.app`, Firebase BoM, App Check (debug provider in debug builds)
+- [ ] Share-sheet target (text/plain), on-device Nano via Firebase AI Logic hybrid on the Galaxy S25
+- [ ] Basic-protection fallback, debug SHA-256 registered (`firebase apps:android:sha:create`)
+
+## Submission
+- [ ] README final, demo video (3 min, English), submission text
+- [ ] Final full review + leak test

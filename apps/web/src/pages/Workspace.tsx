@@ -124,7 +124,7 @@ export default function Workspace() {
               )}
               {analysis?.protectionLevel === 'basic' && (
                 <p className="mb-3 rounded-lg border border-ink-700 bg-ink-850 px-3 py-2 text-xs text-ink-300">
-                  Basic protection: rules found IDs, phones, emails, bank numbers and known names.
+                  Basic protection: rules found IDs, phones, emails, cards, bank numbers and known names.
                   {analysis.nanoError ? ' Gemini Nano failed on this text.' : ' Gemini Nano is not available here.'} Check names before sending.
                 </p>
               )}
@@ -305,7 +305,8 @@ function EmptyMask() {
   return (
     <div className="mt-4 flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-ink-700 px-6 py-12 text-center">
       <p className="max-w-xs text-sm text-ink-400">
-        Masked text appears here. Names, Moroccan CIN, RIB, IBAN, +212 phones, emails, health data and amounts become tokens like{' '}
+        Masked text appears here. Names, national IDs, passports, bank accounts, cards, phones, emails, health data and amounts become tokens
+        like{' '}
         <span className="token">PERSON_1</span>.
       </p>
     </div>

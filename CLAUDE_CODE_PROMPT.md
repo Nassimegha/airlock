@@ -14,7 +14,7 @@ Work as a small team of senior experts, each with a veto on their area:
 - **Hackathon judge**: every feature must show up clearly in a 3-minute demo and map to the judging criteria (use of Firebase AI Logic hybrid, impact, polish, creativity).
 
 Quality gates. A step is not done until all of these pass:
-1. `pnpm build`, `pnpm test` and lint pass. New core logic has Vitest tests, including Moroccan edge cases (CIN, RIB, +212, names with "El"/"Ben", French and English text).
+1. `pnpm build`, `pnpm test` and lint pass. New core logic has Vitest tests covering international edge cases (several locale packs: US SSN, UK NI number, EU IBAN, passports, international phone formats, card numbers, names with particles like "van", "de", "El", "Ben", English and French text).
 2. A leak test proves masked payloads never contain an original value, and that cloud calls are impossible with raw text, even on errors or retries.
 3. You checked the UI in a browser yourself (Playwright) and fixed what looked wrong before telling me it's done.
 4. Before you say something works, verify it and tell me how you checked. If something is guessed or untested, say so.
@@ -29,15 +29,17 @@ This main session runs at **medium** effort. Pick the level for each task yourse
 If a task is in between, pick the higher tier: anything that touches what can leak to the cloud is max. Delegate with the Agent tool, one scoped task at a time with file paths, then check the report and the diff before moving on. Never ask me to change the effort level.
 
 ## Language rule
-**Everything in the repo is in English**: code, identifiers, comments, commit messages, branch names, file names, UI text, error messages, README, docs, PLAN.md, CLAUDE.md, demo script and submission text (the hackathon requires English materials). The only exceptions are test fixtures and detection patterns that must contain French or Moroccan data (e.g. "arrêt maladie" in the health-term list). Chat with me in French. When you create CLAUDE.md (Task F), copy this rule into it.
+**Everything in the repo is in English**: code, identifiers, comments, commit messages, branch names, file names, UI text, error messages, README, docs, PLAN.md, CLAUDE.md, demo script and submission text (the hackathon requires English materials). The only exceptions are test fixtures and detection patterns that must contain non-English data (e.g. "arrêt maladie" in the health-term list). Chat with me in French. When you create CLAUDE.md (Task F), copy this rule into it.
 
 ## The brief
 
-You are finishing **Airlock**, my entry for the Google **#BuildHybridAI** hackathon (Firebase AI Logic hybrid inference). Deadline: **Sunday 30 Nov 2026, 22:00 Morocco time (UTC+0)**. Talk to me in **simple French**; code, comments, docs and commits in **English**. I'm tired: do as much as you can yourself and only stop when you truly need my hands (sign-in, a click in a console, my phone). When you need me, give exact clicks, one step at a time.
+You are finishing **Airlock**, my entry for the Google **#BuildHybridAI** hackathon (Firebase AI Logic hybrid inference). Deadline: **Sunday 30 Nov 2026, 22:00 UTC** (my local time). Talk to me in **simple French**; code, comments, docs and commits in **English**. I'm tired: do as much as you can yourself and only stop when you truly need my hands (sign-in, a click in a console, my phone). When you need me, give exact clicks, one step at a time.
 
 ## The product
 Airlock lets people use any AI at work without leaking secrets.
-1. **Mask (on-device):** Gemini Nano (Firebase AI Logic, `InferenceMode.ONLY_ON_DEVICE`) + rules detect personal data (names, Moroccan CIN like `BE 784512`, RIB 24 digits, MA IBAN, +212 phones, emails, health info, amounts, addresses, team custom terms) and replace it with tokens like `[PERSON_1]`.
+1. **Mask (on-device):** Gemini Nano (Firebase AI Logic, `InferenceMode.ONLY_ON_DEVICE`) + rules detect personal data (names, emails, phones, addresses, national IDs and passports, bank accounts / IBAN / cards, health info, amounts, dates of birth, team custom terms) and replace it with tokens like `[PERSON_1]`.
+
+**Positioning: universal, not tied to one country.** Airlock is a privacy layer anyone can use safely with any AI, in any industry (healthcare, legal, HR, finance, customer support, personal use) and any country. The headline, README, UI, sample cases, seed data and demo video use **international examples** (e.g. a US clinic note, a UK HR case, an EU law-firm memo). Country-specific formats live in **pluggable locale packs** (e.g. `US`, `UK`, `EU`, `FR`, `MA`, `IN`), enabled per team policy; the existing Moroccan patterns (CIN, RIB, +212) become just the `MA` pack, never the headline. **Refactor task (medium-hard → airlock-high, rules engine changes → airlock-hard):** move country patterns into locale packs, replace Moroccan-themed samples, seed team ("Atlas Legal Casablanca") and UI copy with international ones, keep all tests passing.
 2. **Reason (cloud):** Gemini in the cloud (`ONLY_IN_CLOUD`) only ever sees the masked text.
 3. **Restore (on-device):** tokens are replaced back with the real values locally.
 - Protection level depends on the device: **Full** (Nano available) or **Basic** (rules only).
@@ -74,7 +76,7 @@ Public repo with Apache-2.0 license (done: github.com/Nassimegha/airlock) · Fir
 ## What to do, in order
 1. Read `ANTIGRAVITY_TASKS.md`, then do **Task C** (Firestore schema, rules, seed, hooks, `firebase.json`), **Task D** (web UI), **Task E** (extension UI), **Task F** (deploy to `https://airlock-hybrid-2a1e8.web.app` + PLAN.md / CLAUDE.md / README.md). Tick the progress list as you go. You may wire real logic directly instead of mocks.
 2. Implement the hard logic in `packages/core` with Vitest tests:
-   - `regexMask` (Moroccan + international patterns, team custom terms, overlap resolution), `nanoMask` (ONLY_ON_DEVICE, ask for JSON `[{type,text}]`, parse robustly, locate spans), merge both.
+   - `regexMask` (international core patterns + locale packs, team custom terms, overlap resolution), `nanoMask` (ONLY_ON_DEVICE, ask for JSON `[{type,text}]`, parse robustly, locate spans), merge both.
    - `tokenVault` (stable tokens per value, alias merging, e.g. "Benali" → same token as "Youssef Benali"), `rehydrate` (tolerant to `[PERSON_1]` / `PERSON_1` variants), `leakCheck` (no original value and no regex hit in the payload).
    - `router` (local vs cloud vs outbox, with a one-line reason), cloud call on masked text only (Google Search grounding if available), offline outbox, privacy receipts to Firestore, Remote Config live updates.
 3. Wire it into the web app `/app`, then the extension side panel and paste warning. Deploy.

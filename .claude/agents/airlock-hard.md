@@ -15,4 +15,6 @@ You receive ONE task from the main session. Do it completely:
 5. Run `pnpm build`, `pnpm test` and lint until they pass. Re-read your diff.
 6. Commit with git at `C:\Users\User\AppData\Local\GitHubDesktop\app-3.6.11\resources\app\git\cmd\git.exe` (small commits, clear English messages). Never push.
 
+Everything you write in the repo is in English (code, comments, commits, file names, UI text, docs), except test fixtures and detection patterns that must contain French or Moroccan data.
+
 Report back to the main session in a few lines: what you changed (files), how you verified it (commands and results), and anything untested or risky. Do not talk to the user directly.

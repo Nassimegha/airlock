@@ -169,7 +169,7 @@ Then **[USER]**: connect the Galaxy S25 (USB debugging on), install the debug bu
 
 ## Done = hand over to Claude Code
 
-When everything below is checked, tell the user (in French): "La mise en place est finie. Envoie à Claude le résultat du test Nano (Chrome et S25) et l'URL du site."
+When everything below is checked, tell the user (in their chat language) that setup is finished and that they should send Claude the Nano test results (Chrome and S25) and the site URL.
 
 ## Progress (tick as you go)
 

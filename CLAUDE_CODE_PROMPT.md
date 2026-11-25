@@ -28,6 +28,9 @@ This main session runs at **medium** effort. Pick the level for each task yourse
 - **max, delegate to `airlock-hard`** (`.claude/agents/airlock-hard.md`, Opus 5.5, effort max): Firestore security rules, the masking engine (regexMask, nanoMask, tokenVault, rehydrate, leakCheck), the router and cloud call, the extension paste-warning wiring, Android on-device Nano, and the final full review + leak test.
 If a task is in between, pick the higher tier: anything that touches what can leak to the cloud is max. Delegate with the Agent tool, one scoped task at a time with file paths, then check the report and the diff before moving on. Never ask me to change the effort level.
 
+## Language rule
+**Everything in the repo is in English**: code, identifiers, comments, commit messages, branch names, file names, UI text, error messages, README, docs, PLAN.md, CLAUDE.md, demo script and submission text (the hackathon requires English materials). The only exceptions are test fixtures and detection patterns that must contain French or Moroccan data (e.g. "arrêt maladie" in the health-term list). Chat with me in French. When you create CLAUDE.md (Task F), copy this rule into it.
+
 ## The brief
 
 You are finishing **Airlock**, my entry for the Google **#BuildHybridAI** hackathon (Firebase AI Logic hybrid inference). Deadline: **Sunday 30 Nov 2026, 22:00 Morocco time (UTC+0)**. Talk to me in **simple French**; code, comments, docs and commits in **English**. I'm tired: do as much as you can yourself and only stop when you truly need my hands (sign-in, a click in a console, my phone). When you need me, give exact clicks, one step at a time.

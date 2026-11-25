@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "Airlock — Privacy Airlock",
+  "version": "0.1.0",
+  "description": "On-device privacy masking with Gemini Nano for cloud AI workflows.",
+  "permissions": [
+    "sidePanel",
+    "contextMenus",
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://chatgpt.com/*",
+    "https://gemini.google.com/*",
+    "https://claude.ai/*"
+  ],
+  "background": {
+    "service_worker": "src/background.ts",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://gemini.google.com/*",
+        "https://claude.ai/*"
+      ],
+      "js": ["src/content.ts"]
+    }
+  ],
+  "action": {
+    "default_title": "Open Airlock Side Panel"
+  }
+}

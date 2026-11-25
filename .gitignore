@@ -1,0 +1,17 @@
+node_modules
+dist
+.env*
+!.env.example
+google-services.json
+.firebase
+
+# Android build folders
+.gradle/
+build/
+app/build/
+*.iml
+.idea/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/

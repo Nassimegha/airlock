@@ -175,7 +175,7 @@ When everything below is checked, tell the user (in French): "La mise en place e
 
 - [x] Task 0 — Firebase console (done via CLI, except Google sign-in + AI Logic console clicks)
 - [x] Task A — monorepo structure
-- [ ] Task B — Firebase wiring + /debug + Nano flag + App Check debug token
+- [x] Task B — Firebase wiring + /debug + App Check debug token (cloud OK; Nano to confirm in the user's Chrome)
 - [ ] Task C — Firestore schema, rules, seed
 - [ ] Task D — web UI shell
 - [ ] Task E — extension UI shell (loaded in Chrome)

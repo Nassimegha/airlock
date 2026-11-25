@@ -1,18 +1,7 @@
+// Firebase wiring shared by the web app and the extension.
+// Import from '@airlock/core/firebase' (kept out of the pure '@airlock/core' entry).
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
-import {
-  initializeAppCheck,
-  ReCaptchaEnterpriseProvider,
-  type AppCheck,
-} from 'firebase/app-check';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signOut,
-  onAuthStateChanged,
-  type User,
-  type Auth,
-} from 'firebase/auth';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider, CustomProvider, type AppCheck } from 'firebase/app-check';
 import {
   initializeFirestore,
   persistentLocalCache,
@@ -23,6 +12,9 @@ import {
 import {
   getRemoteConfig,
   fetchAndActivate,
+  getValue,
+  activate,
+  onConfigUpdate,
   type RemoteConfig,
 } from 'firebase/remote-config';
 import {
@@ -32,19 +24,17 @@ import {
   InferenceMode,
   InferenceSource,
   type GenerativeModel,
+  type HybridParams,
 } from 'firebase/ai';
-import { useState, useEffect } from 'react';
+import { NANO_RESPONSE_SCHEMA, type GenerateFn } from './nanoMask';
+import type { CloudResult } from './pipeline';
+import type { EntityType } from './types';
+import { DEFAULT_MASKED_TYPES } from './types';
 
 export type AIInstance = ReturnType<typeof getAI>;
 
-// Read config from Vite environment variables (fallback to empty string if undefined)
-const getEnv = (key: string): string => {
-  const meta = import.meta as any;
-  if (meta && meta.env && meta.env[key]) {
-    return meta.env[key] as string;
-  }
-  return '';
-};
+const env = (import.meta as any).env ?? {};
+const getEnv = (key: string): string => (env[key] as string) || '';
 
 export const firebaseConfig = {
   apiKey: getEnv('VITE_FIREBASE_API_KEY'),
@@ -55,68 +45,132 @@ export const firebaseConfig = {
   messagingSenderId: getEnv('VITE_FIREBASE_MESSAGING_SENDER_ID'),
 };
 
-const recaptchaKey = getEnv('VITE_RECAPTCHA_ENTERPRISE_KEY');
+/** True inside the Chrome extension (side panel, service worker). */
+export const isExtension =
+  typeof location !== 'undefined' && location.protocol === 'chrome-extension:';
 
-// Initialize Firebase App singleton
 export const app: FirebaseApp = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-// Initialize App Check
+// ---------------------------------------------------------------------------------------------
+// App Check
+// Web: reCAPTCHA Enterprise (enforced on AI Logic). Dev builds use the registered debug token.
+// Extension: MV3 forbids remote scripts, so reCAPTCHA cannot load. The unpacked hackathon build
+// uses the registered debug token; a store build would mint tokens via a backend CustomProvider.
+// ---------------------------------------------------------------------------------------------
 export let appCheck: AppCheck | undefined;
-if (typeof window !== 'undefined' && recaptchaKey) {
+if (typeof window !== 'undefined') {
   try {
-    const isDev = (import.meta as any).env?.DEV;
-    if (isDev && typeof self !== 'undefined') {
-      // A fixed token from .env (registered in App Check â†’ Manage debug tokens)
-      // avoids re-registering a new random token for every browser profile.
-      (self as any).FIREBASE_APPCHECK_DEBUG_TOKEN = getEnv('VITE_APPCHECK_DEBUG_TOKEN') || true;
+    const recaptchaKey = getEnv('VITE_RECAPTCHA_ENTERPRISE_KEY');
+    const debugToken = getEnv('VITE_APPCHECK_DEBUG_TOKEN');
+    if ((env.DEV || isExtension) && debugToken) {
+      (self as any).FIREBASE_APPCHECK_DEBUG_TOKEN = debugToken;
+    } else if (env.DEV) {
+      (self as any).FIREBASE_APPCHECK_DEBUG_TOKEN = true;
     }
-    appCheck = initializeAppCheck(app, {
-      provider: new ReCaptchaEnterpriseProvider(recaptchaKey),
-      isTokenAutoRefreshEnabled: true,
-    });
+    const provider = isExtension
+      ? new CustomProvider({
+          getToken: () => Promise.reject(new Error('Extension uses the App Check debug provider')),
+        })
+      : recaptchaKey
+        ? new ReCaptchaEnterpriseProvider(recaptchaKey)
+        : undefined;
+    if (provider) appCheck = initializeAppCheck(app, { provider, isTokenAutoRefreshEnabled: true });
   } catch (err) {
     console.warn('App Check init warning:', err);
   }
 }
 
-// Initialize Auth
-export const auth: Auth = getAuth(app);
-
-// Initialize Firestore with offline persistent cache
+// Firestore with an offline persistent cache.
 export let db: Firestore;
 try {
   db = initializeFirestore(app, {
-    localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager(),
-    }),
+    localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
   });
 } catch {
   db = getFirestore(app);
 }
 
-// Initialize Remote Config
+// ---------------------------------------------------------------------------------------------
+// Remote Config (with real-time updates)
+// ---------------------------------------------------------------------------------------------
+export interface RemoteSettings {
+  cloudModel: string;
+  routerMode: string;
+  maskedEntityTypes: EntityType[];
+  featureOutbox: boolean;
+  featureGrounding: boolean;
+}
+
+export const REMOTE_DEFAULTS = {
+  cloud_model: 'gemini-3.5-flash-lite',
+  router_mode: 'auto',
+  masked_entity_types: DEFAULT_MASKED_TYPES.join(','),
+  feature_outbox: true,
+  feature_grounding: true,
+};
+
 export let remoteConfig: RemoteConfig | undefined;
 if (typeof window !== 'undefined') {
   try {
-    const isDev = (import.meta as any).env?.DEV;
     remoteConfig = getRemoteConfig(app);
-    remoteConfig.settings.minimumFetchIntervalMillis = isDev ? 60000 : 3600000;
-    remoteConfig.defaultConfig = {
-      cloud_model: 'gemini-3.5-flash-lite',
-      router_mode: 'auto',
-      masked_entity_types: 'PERSON,ORG,HEALTH,ADDRESS,ID,MONEY,PHONE,EMAIL,IBAN,CIN,RIB',
-      feature_outbox: true,
-    };
-    fetchAndActivate(remoteConfig).catch((err) => {
-      console.warn('Remote Config fetch error (using defaults):', err);
-    });
+    remoteConfig.settings.minimumFetchIntervalMillis = env.DEV ? 60000 : 600000;
+    remoteConfig.defaultConfig = REMOTE_DEFAULTS;
   } catch (err) {
     console.warn('Remote Config init warning:', err);
   }
 }
 
-// Initialize Firebase AI Logic service (GoogleAIBackend)
+export function readRemoteSettings(): RemoteSettings {
+  const str = (k: keyof typeof REMOTE_DEFAULTS) =>
+    remoteConfig ? getValue(remoteConfig, k).asString() : String(REMOTE_DEFAULTS[k]);
+  const bool = (k: keyof typeof REMOTE_DEFAULTS) =>
+    remoteConfig ? getValue(remoteConfig, k).asBoolean() : Boolean(REMOTE_DEFAULTS[k]);
+  return {
+    cloudModel: str('cloud_model') || REMOTE_DEFAULTS.cloud_model,
+    routerMode: str('router_mode') || 'auto',
+    maskedEntityTypes: str('masked_entity_types')
+      .split(',')
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean) as EntityType[],
+    featureOutbox: bool('feature_outbox'),
+    featureGrounding: bool('feature_grounding'),
+  };
+}
+
+/** Fetches once, then listens for live updates (Remote Config real-time). Returns an unsubscribe. */
+export function watchRemoteSettings(cb: (s: RemoteSettings) => void): () => void {
+  if (!remoteConfig) {
+    cb(readRemoteSettings());
+    return () => {};
+  }
+  const rc = remoteConfig;
+  cb(readRemoteSettings());
+  fetchAndActivate(rc)
+    .then(() => cb(readRemoteSettings()))
+    .catch((err) => console.warn('Remote Config fetch failed (defaults kept):', err));
+  try {
+    return onConfigUpdate(rc, {
+      next: () => {
+        activate(rc).then(() => cb(readRemoteSettings()));
+      },
+      error: (err) => console.warn('Remote Config live updates unavailable:', err),
+      complete: () => {},
+    });
+  } catch (err) {
+    console.warn('Remote Config live updates unavailable:', err);
+    return () => {};
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Firebase AI Logic — hybrid inference
+// ---------------------------------------------------------------------------------------------
 export const ai = getAI(app, { backend: new GoogleAIBackend() });
+
+const TEXT_ONLY = {
+  expectedInputs: [{ type: 'text' as const, languages: ['en'] }],
+  expectedOutputs: [{ type: 'text' as const, languages: ['en'] }],
+};
 
 export interface HybridModels {
   localOnly: GenerativeModel;
@@ -124,99 +178,132 @@ export interface HybridModels {
   cloudOnly: GenerativeModel;
 }
 
-export function getModels(
-  aiService: AIInstance = ai,
-  cloudModel: string = 'gemini-3.5-flash-lite'
-): HybridModels {
-  const localOnly = getGenerativeModel(aiService, {
-    mode: InferenceMode.ONLY_ON_DEVICE,
-  });
-
-  const preferLocal = getGenerativeModel(aiService, {
-    mode: InferenceMode.PREFER_ON_DEVICE,
-    inCloudParams: {
-      model: cloudModel,
-    },
-  });
-
-  const cloudOnly = getGenerativeModel(aiService, {
-    mode: InferenceMode.ONLY_IN_CLOUD,
-    inCloudParams: {
-      model: cloudModel,
-    },
-  });
-
-  return { localOnly, preferLocal, cloudOnly };
+/** The three hybrid modes, used by the /debug page. */
+export function getModels(aiService: AIInstance = ai, cloudModel = REMOTE_DEFAULTS.cloud_model): HybridModels {
+  return {
+    localOnly: getGenerativeModel(aiService, {
+      mode: InferenceMode.ONLY_ON_DEVICE,
+      onDeviceParams: { createOptions: TEXT_ONLY },
+    }),
+    preferLocal: getGenerativeModel(aiService, {
+      mode: InferenceMode.PREFER_ON_DEVICE,
+      onDeviceParams: { createOptions: TEXT_ONLY },
+      inCloudParams: { model: cloudModel },
+    }),
+    cloudOnly: getGenerativeModel(aiService, {
+      mode: InferenceMode.ONLY_IN_CLOUD,
+      inCloudParams: { model: cloudModel },
+    }),
+  };
 }
 
-// Nano status helper
+let nanoMaskModel: GenerativeModel | undefined;
+let nanoLocalModel: GenerativeModel | undefined;
+
+/** ONLY_ON_DEVICE model with structured JSON output, used to detect sensitive spans. Raw text allowed. */
+export const nanoGenerate: GenerateFn = async (prompt) => {
+  nanoMaskModel ??= getGenerativeModel(ai, {
+    mode: InferenceMode.ONLY_ON_DEVICE,
+    onDeviceParams: {
+      createOptions: TEXT_ONLY,
+      promptOptions: { responseConstraint: NANO_RESPONSE_SCHEMA },
+    },
+  } satisfies HybridParams);
+  const res = await nanoMaskModel.generateContent(prompt);
+  return res.response.text();
+};
+
+/** ONLY_ON_DEVICE model for answering simple tasks fully on-device. Raw text allowed. */
+export const localGenerate: GenerateFn = async (prompt) => {
+  nanoLocalModel ??= getGenerativeModel(ai, {
+    mode: InferenceMode.ONLY_ON_DEVICE,
+    onDeviceParams: { createOptions: TEXT_ONLY },
+  });
+  const res = await nanoLocalModel.generateContent(prompt);
+  return res.response.text();
+};
+
+const cloudModels = new Map<string, GenerativeModel>();
+
+/**
+ * ONLY_IN_CLOUD model. MUST only be called with a masked payload that passed leakCheck
+ * (pipeline.run() guarantees this). Uses Google Search grounding when asked; if the model
+ * refuses grounding, retries once without it.
+ */
+export function makeCloudGenerate(getModelName: () => string, allowGrounding: () => boolean = () => true) {
+  return async (maskedPayload: string, opts: { grounding: boolean }): Promise<CloudResult> => {
+    const modelName = getModelName() || REMOTE_DEFAULTS.cloud_model;
+    const grounding = opts.grounding && allowGrounding();
+    const key = `${modelName}|${grounding}`;
+    let model = cloudModels.get(key);
+    if (!model) {
+      model = getGenerativeModel(ai, {
+        mode: InferenceMode.ONLY_IN_CLOUD,
+        inCloudParams: { model: modelName, ...(grounding ? { tools: [{ googleSearch: {} }] } : {}) },
+      });
+      cloudModels.set(key, model);
+    }
+    try {
+      const res = await model.generateContent(maskedPayload);
+      const cand = res.response.candidates?.[0];
+      const gm = cand?.groundingMetadata;
+      return {
+        text: res.response.text(),
+        grounded: !!gm?.groundingChunks?.length || !!gm?.webSearchQueries?.length,
+        searchEntryPointHtml: gm?.searchEntryPoint?.renderedContent,
+        sources: (gm?.groundingChunks ?? [])
+          .map((c) => ({ title: c.web?.title, uri: c.web?.uri }))
+          .filter((s) => s.uri),
+      };
+    } catch (err) {
+      if (grounding) return makeCloudGenerate(getModelName, () => false)(maskedPayload, { grounding: false });
+      throw err;
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Gemini Nano availability (Chrome Prompt API)
+// ---------------------------------------------------------------------------------------------
 export type NanoStatus = 'available' | 'downloadable' | 'downloading' | 'unavailable';
+
+function mapAvailability(avail: string): NanoStatus {
+  if (avail === 'readily' || avail === 'available') return 'available';
+  if (avail === 'after-download' || avail === 'downloadable') return 'downloadable';
+  if (avail === 'downloading') return 'downloading';
+  return 'unavailable';
+}
 
 export async function getNanoStatus(): Promise<NanoStatus> {
   try {
-    if (typeof window !== 'undefined') {
-      const win = window as any;
-      // Chrome 139+ LanguageModel Prompt API
-      if (win.LanguageModel && typeof win.LanguageModel.availability === 'function') {
-        const avail = await win.LanguageModel.availability();
-        if (avail === 'readily' || avail === 'available') return 'available';
-        if (avail === 'after-download' || avail === 'downloadable') return 'downloadable';
-        if (avail === 'downloading') return 'downloading';
-        return 'unavailable';
-      }
-      // Chrome window.ai Prompt API
-      if (win.ai?.languageModel) {
-        if (typeof win.ai.languageModel.availability === 'function') {
-          const avail = await win.ai.languageModel.availability();
-          if (avail === 'readily' || avail === 'available') return 'available';
-          if (avail === 'after-download' || avail === 'downloadable') return 'downloadable';
-          if (avail === 'downloading') return 'downloading';
-          return 'unavailable';
-        }
-        if (typeof win.ai.languageModel.capabilities === 'function') {
-          const caps = await win.ai.languageModel.capabilities();
-          if (caps.available === 'readily') return 'available';
-          if (caps.available === 'after-download') return 'downloadable';
-          return 'unavailable';
-        }
+    const g = globalThis as any;
+    if (g.LanguageModel?.availability) {
+      try {
+        return mapAvailability(await g.LanguageModel.availability(TEXT_ONLY));
+      } catch {
+        return mapAvailability(await g.LanguageModel.availability());
       }
     }
+    if (g.ai?.languageModel?.availability) return mapAvailability(await g.ai.languageModel.availability());
+    if (g.ai?.languageModel?.capabilities) return mapAvailability((await g.ai.languageModel.capabilities()).available);
     return 'unavailable';
   } catch {
     return 'unavailable';
   }
 }
 
-// useAuth Hook
-export function useAuth() {
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-      setLoading(false);
-    });
-    return () => unsubscribe();
-  }, []);
-
-  const signIn = async () => {
-    const provider = new GoogleAuthProvider();
-    return signInWithPopup(auth, provider);
-  };
-
-  const signOutUser = async () => {
-    return signOut(auth);
-  };
-
-  return { user, loading, signIn, signOut: signOutUser };
+/** Starts the Nano download when the browser says it is downloadable (needs a user gesture in Chrome). */
+export async function downloadNano(onProgress?: (pct: number) => void): Promise<NanoStatus> {
+  const g = globalThis as any;
+  if (!g.LanguageModel?.create) return 'unavailable';
+  const session = await g.LanguageModel.create({
+    ...TEXT_ONLY,
+    monitor(m: any) {
+      m.addEventListener('downloadprogress', (e: any) => onProgress?.(Math.round((e.loaded ?? 0) * 100)));
+    },
+  });
+  session.destroy?.();
+  return getNanoStatus();
 }
 
-export {
-  InferenceMode,
-  InferenceSource,
-  GoogleAIBackend,
-  getGenerativeModel,
-  type GenerativeModel,
-  type User,
-};
+export { InferenceMode, InferenceSource, GoogleAIBackend, getGenerativeModel, type GenerativeModel };

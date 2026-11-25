@@ -1,0 +1,316 @@
+// Airlock pipeline: Mask (on-device) -> Reason (route) -> Restore (on-device).
+//
+// HARD RULE enforced here: raw text only ever goes to `localGenerate` / `nanoGenerate`
+// (ONLY_ON_DEVICE). `cloudGenerate` only ever receives a payload built from masked text
+// that passed `leakCheck`. There is no code path that sends raw text to the cloud.
+import type { Detection, EntityType, MaskResult, PrivacyReceipt, ProtectionLevel, RouteDecision, Surface } from './types';
+import { TokenVault } from './tokenVault';
+import { detectRegex } from './regexMask';
+import { nanoDetect, type GenerateFn } from './nanoMask';
+import { buildMask, countByType } from './mask';
+import { leakCheck, type LeakCheckResult } from './leakCheck';
+import { decideRoute, type RouterMode } from './router';
+import { rehydrateDetailed } from './rehydrate';
+import { sha256Hex } from './hash';
+import { stripAccents } from './tokenVault';
+
+const STRUCTURED: EntityType[] = ['EMAIL', 'PHONE', 'IBAN', 'RIB', 'CIN'];
+
+export interface AnalyzeOptions {
+  customTerms?: string[];
+  types?: EntityType[];
+  /** ONLY_ON_DEVICE generate function. When missing or failing, protection is Basic (rules only). */
+  nanoGenerate?: GenerateFn;
+  nanoTimeoutMs?: number;
+}
+
+export interface Analysis {
+  text: string;
+  task: string;
+  textDetections: Detection[];
+  taskDetections: Detection[];
+  protectionLevel: ProtectionLevel;
+  nanoError?: string;
+  nanoMs?: number;
+  options: Pick<AnalyzeOptions, 'customTerms' | 'types'>;
+}
+
+export interface MaskedView {
+  vault: TokenVault;
+  text: MaskResult;
+  task: MaskResult;
+}
+
+/** Step 1 — detection. Rules always run; Nano adds names, health, addresses... when available. */
+export async function analyze(text: string, task: string, opts: AnalyzeOptions = {}): Promise<Analysis> {
+  const ruleOpts = { customTerms: opts.customTerms, types: opts.types };
+  const textDetections = detectRegex(text, ruleOpts);
+  const taskDetections = detectRegex(task, ruleOpts);
+  let protectionLevel: ProtectionLevel = 'basic';
+  let nanoError: string | undefined;
+  let nanoMs: number | undefined;
+
+  if (opts.nanoGenerate) {
+    const t0 = Date.now();
+    try {
+      const [a, b] = [
+        await nanoDetect(text, opts.nanoGenerate, { customTerms: opts.customTerms, timeoutMs: opts.nanoTimeoutMs }),
+        task.trim().length > 12
+          ? await nanoDetect(task, opts.nanoGenerate, { customTerms: opts.customTerms, timeoutMs: opts.nanoTimeoutMs })
+          : [],
+      ];
+      textDetections.push(...a);
+      taskDetections.push(...b);
+      protectionLevel = 'full';
+    } catch (err) {
+      nanoError = err instanceof Error ? err.message : String(err);
+    }
+    nanoMs = Date.now() - t0;
+  }
+
+  return { text, task, textDetections, taskDetections, protectionLevel, nanoError, nanoMs, options: ruleOpts };
+}
+
+const fold = (s: string) => stripAccents(s.toLowerCase().trim());
+
+/**
+ * Step 2 — masking with a vault shared by text and task. `allowValues` are values the user
+ * marked as "not sensitive"; structured identifiers can never be allowed.
+ */
+export function maskAnalysis(analysis: Analysis, allowValues: string[] = [], vault = new TokenVault()): MaskedView {
+  const allow = new Set(allowValues.map(fold));
+  const keep = (d: Detection) => STRUCTURED.includes(d.type) || !allow.has(fold(d.text));
+  const text = buildMask(analysis.text, analysis.textDetections.filter(keep), vault, analysis.options.types);
+  const task = buildMask(analysis.task, analysis.taskDetections.filter(keep), vault, analysis.options.types);
+  return { vault, text, task };
+}
+
+export function buildCloudPrompt(maskedTask: string, maskedText: string): string {
+  return (
+    'You are a careful assistant for professional work. Personal data in the document was replaced with ' +
+    'placeholder tokens such as [PERSON_1], [ORG_1] or [PHONE_1] before it reached you.\n' +
+    'Rules:\n' +
+    '- Keep every token exactly as written, with its square brackets, wherever you refer to that item.\n' +
+    '- Never guess, invent or ask for the real values behind tokens.\n' +
+    '- Different token numbers are different people or items.\n' +
+    '- Answer in the language of the task.\n\n' +
+    `Task: ${maskedTask || 'Summarize the document.'}\n\n` +
+    `Document:\n"""\n${maskedText}\n"""`
+  );
+}
+
+export function buildLocalPrompt(task: string, text: string): string {
+  return `${task || 'Summarize the text.'}\nAnswer concisely.\n\nText:\n"""\n${text}\n"""`;
+}
+
+/**
+ * Last line of defence: replaces any vault value or structured identifier still present in a payload
+ * with its token, then re-checks. Returns the cleaned payload and the final check.
+ */
+export function sanitizePayload(
+  payload: string,
+  vault: TokenVault,
+  opts: { customTerms?: string[]; allowValues?: string[] } = {}
+): { payload: string; check: LeakCheckResult; remediated: number } {
+  let check = leakCheck(payload, vault, opts);
+  if (check.ok) return { payload, check, remediated: 0 };
+  let out = payload;
+  let remediated = 0;
+  // Replace pattern hits by position (right to left keeps indexes valid).
+  const positional = check.findings.filter((f) => f.start !== undefined).sort((a, b) => b.start! - a.start!);
+  for (const f of positional) {
+    const value = out.slice(f.start!, f.end!);
+    out = out.slice(0, f.start!) + vault.tokenFor(f.type, value) + out.slice(f.end!);
+    remediated++;
+  }
+  // Replace remaining vault values anywhere in the payload.
+  for (const e of vault.entries()) {
+    const forms = new Set<string>(e.variants);
+    if (e.type === 'PERSON') for (const v of e.variants) for (const w of v.split(/\s+/)) if (w.length >= 4) forms.add(w);
+    for (const form of [...forms].sort((a, b) => b.length - a.length)) {
+      const body = form.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+      if (!body) continue;
+      const re = new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, 'giu');
+      out = out.replace(re, () => {
+        remediated++;
+        return e.token;
+      });
+    }
+  }
+  check = leakCheck(out, vault, opts);
+  return { payload: out, check, remediated };
+}
+
+export interface CloudResult {
+  text: string;
+  grounded?: boolean;
+  /** Google Search suggestion chip HTML (must be shown when grounding is used). */
+  searchEntryPointHtml?: string;
+  sources?: { title?: string; uri?: string }[];
+}
+
+export interface RunDeps {
+  /** ONLY_ON_DEVICE model. Receives raw text. */
+  localGenerate?: GenerateFn;
+  /** ONLY_IN_CLOUD model. Receives masked payloads only. */
+  cloudGenerate: (maskedPayload: string, opts: { grounding: boolean }) => Promise<CloudResult>;
+  sha256?: (s: string) => Promise<string>;
+  now?: () => number;
+}
+
+export interface RunInput {
+  analysis: Analysis;
+  masked: MaskedView;
+  online: boolean;
+  nanoAvailable: boolean;
+  routerMode?: RouterMode | string;
+  outboxEnabled?: boolean;
+  cloudModel?: string;
+  surface: Surface;
+  allowValues?: string[];
+  /** Force a route (e.g. user clicked "send to cloud"); safety rules still apply. */
+  forceRoute?: 'local' | 'cloud';
+}
+
+export interface OutboxItem {
+  id: string;
+  createdAt: number;
+  payload: string; // masked only
+  grounding: boolean;
+  cloudModel: string;
+  payloadSha256: string;
+  entityCounts: Record<string, number>;
+  protectionLevel: ProtectionLevel;
+  surface: Surface;
+}
+
+export type ReceiptDraft = Omit<PrivacyReceipt, 'createdAt' | 'id'>;
+
+export interface RunOutput {
+  decision: RouteDecision;
+  /** The exact text that left (or would leave) the device. Always masked. */
+  payload: string;
+  leak: LeakCheckResult;
+  remediated: number;
+  answer?: string;
+  maskedAnswer?: string;
+  cloud?: CloudResult;
+  receipt?: ReceiptDraft;
+  outboxItem?: OutboxItem;
+  latencyMs: number;
+  error?: string;
+}
+
+/** Step 3 — route, call the model, restore locally, build the privacy receipt. */
+export async function run(input: RunInput, deps: RunDeps): Promise<RunOutput> {
+  const now = deps.now ?? (() => Date.now());
+  const sha = deps.sha256 ?? sha256Hex;
+  const t0 = now();
+  const { analysis, masked } = input;
+  const customTerms = analysis.options.customTerms;
+  const entityCounts = countByType([...masked.text.entities, ...masked.task.entities]);
+
+  let decision = decideRoute({
+    task: analysis.task,
+    text: analysis.text,
+    nanoAvailable: input.nanoAvailable && !!deps.localGenerate,
+    online: input.online,
+    mode: input.routerMode,
+    outboxEnabled: input.outboxEnabled,
+    cloudModel: input.cloudModel,
+  });
+  if (input.forceRoute === 'cloud' && input.online) {
+    decision = { ...decision, route: 'cloud', model: input.cloudModel || decision.model, reason: 'You chose the cloud model; it only sees masked text.' };
+  } else if (input.forceRoute === 'local' && input.nanoAvailable && deps.localGenerate) {
+    decision = { ...decision, route: 'local', model: 'gemini-nano (on-device)', reason: 'You chose on-device: nothing leaves the device.' };
+  }
+
+  // The masked payload is always built and checked, even for local runs (for the receipt and the UI).
+  const rawPayload = buildCloudPrompt(masked.task.maskedText, masked.text.maskedText);
+  const { payload, check, remediated } = sanitizePayload(rawPayload, masked.vault, {
+    customTerms,
+    allowValues: input.allowValues,
+  });
+  const payloadSha256 = await sha(payload);
+  const base: Omit<RunOutput, 'latencyMs'> = { decision, payload, leak: check, remediated };
+
+  const receiptFor = (route: 'local' | 'cloud', extra: Partial<ReceiptDraft> = {}): ReceiptDraft => ({
+    surface: input.surface,
+    route,
+    entityCounts,
+    piiSent: 0,
+    payloadSha256,
+    latencyMs: now() - t0,
+    protectionLevel: analysis.protectionLevel,
+    model: decision.model,
+    ...extra,
+  });
+
+  if (decision.route === 'blocked') {
+    return { ...base, latencyMs: now() - t0, error: decision.reason };
+  }
+
+  if (decision.route === 'local' && deps.localGenerate) {
+    try {
+      const answer = await deps.localGenerate(buildLocalPrompt(analysis.task, analysis.text));
+      return { ...base, answer, latencyMs: now() - t0, receipt: receiptFor('local') };
+    } catch (err) {
+      if (!input.online) {
+        return { ...base, latencyMs: now() - t0, error: `On-device model failed while offline: ${errMsg(err)}` };
+      }
+      // Fallback to the cloud is allowed ONLY with the masked payload.
+      decision = {
+        ...decision,
+        route: 'cloud',
+        model: input.cloudModel || 'cloud',
+        fallback: true,
+        reason: `On-device model failed (${errMsg(err)}); fell back to cloud Gemini on masked text.`,
+      };
+      base.decision = decision;
+    }
+  }
+
+  // Everything below leaves the device: the leak check must pass.
+  if (!check.ok) {
+    return {
+      ...base,
+      decision: { ...decision, route: 'blocked', reason: 'Leak check failed: the payload still contains personal data. Nothing was sent.' },
+      latencyMs: now() - t0,
+      error: 'leak-check-failed',
+    };
+  }
+
+  if (decision.route === 'outbox') {
+    const outboxItem: OutboxItem = {
+      id: `ob_${t0.toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+      createdAt: t0,
+      payload,
+      grounding: !!decision.grounding,
+      cloudModel: decision.model,
+      payloadSha256,
+      entityCounts,
+      protectionLevel: analysis.protectionLevel,
+      surface: input.surface,
+    };
+    return { ...base, outboxItem, latencyMs: now() - t0 };
+  }
+
+  try {
+    const cloud = await deps.cloudGenerate(payload, { grounding: !!decision.grounding });
+    const restored = rehydrateDetailed(cloud.text, masked.vault);
+    return {
+      ...base,
+      cloud,
+      maskedAnswer: cloud.text,
+      answer: restored.text,
+      latencyMs: now() - t0,
+      receipt: receiptFor('cloud', { grounded: !!cloud.grounded }),
+    };
+  } catch (err) {
+    return { ...base, latencyMs: now() - t0, error: errMsg(err) };
+  }
+}
+
+function errMsg(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}

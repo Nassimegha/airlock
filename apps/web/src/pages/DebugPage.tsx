@@ -1,12 +1,6 @@
 import { useState, useEffect } from 'react';
-import {
-  ai,
-  getModels,
-  getNanoStatus,
-  useAuth,
-  type NanoStatus,
-  type GenerativeModel,
-} from '@airlock/core';
+import { ai, getModels, getNanoStatus, type NanoStatus, type GenerativeModel } from '@airlock/core/firebase';
+import { useAuth } from '@airlock/core/auth';
 import { ShieldCheck, Cpu, Cloud, Sparkles, AlertCircle, CheckCircle2, Loader2, LogIn, LogOut } from 'lucide-react';
 
 interface TestResult {

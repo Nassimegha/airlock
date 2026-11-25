@@ -36,6 +36,12 @@ Public repo with Apache-2.0 license (done: github.com/Nassimegha/airlock) · Fir
 - `PowerShell Set-Content -Encoding utf8` adds a BOM: avoid it for code/JSON.
 - Android Studio may need installing; the phone is a Galaxy S25.
 
+## Skills and tools to use
+- **Firebase plugin (official, `firebase@firebase` from github.com/firebase/agent-skills)**: skills + the Firebase MCP server. Use `firebase-ai-logic-basics` before touching AI Logic (web + Android hybrid), `firestore-rules-creation` / `firebase-security-rules-auditor` for `firestore.rules` (Task C), `firebase-auth-basics`, `firebase-remote-config-basics`, `firebase-hosting-basics` for deploy (Task F), `firebase-basics` for CLI/setup questions. Prefer the Firebase MCP tools over raw REST calls.
+- **example-skills** (Anthropic, already installed): `frontend-design` for the web UI and extension side panel (Tasks D/E: polished, not an "AI template" look), `webapp-testing` to check pages with Playwright after each UI change.
+- **taste-skill** `design-taste-frontend` (already installed): second opinion on visual polish.
+- **playwright** MCP (already installed): browser checks. Remember it can't run Gemini Nano.
+
 ## What to do, in order
 1. Read `ANTIGRAVITY_TASKS.md`, then do **Task C** (Firestore schema, rules, seed, hooks, `firebase.json`), **Task D** (web UI), **Task E** (extension UI), **Task F** (deploy to `https://airlock-hybrid-2a1e8.web.app` + PLAN.md / CLAUDE.md / README.md). Tick the progress list as you go. You may wire real logic directly instead of mocks.
 2. Implement the hard logic in `packages/core` with Vitest tests:

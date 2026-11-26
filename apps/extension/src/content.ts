@@ -1,32 +1,53 @@
-// Content script for detecting sensitive text pastes on AI chat sites
-const SENSITIVE_REGEX = /([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|\+?[0-9]{8,15})/i;
+// Paste warning for chatgpt.com, gemini.google.com and claude.ai.
+// Detection runs locally with Airlock's rules (no model, no network call). The pasted text stays in this
+// tab's memory while the toast is shown, and leaves the page only if the user clicks "Open Airlock": it is
+// then handed to the side panel through the extension, never over the network. Nothing is stored or logged.
+import { DEFAULT_CUSTOM_TERMS } from '@airlock/core';
+import { OPEN_WITH_TEXT, type OpenWithTextMessage, type OpenWithTextResponse } from './lib/messages';
+import { describeSummary, scanText } from './lib/sensitiveSummary';
+import { showToast, type ToastHandle } from './toast';
 
-document.addEventListener('paste', (event: ClipboardEvent) => {
-  const pasteText = event.clipboardData?.getData('text') || '';
-  if (pasteText && SENSITIVE_REGEX.test(pasteText)) {
-    showAirlockToast();
+const SKIPPED_INPUTS = new Set(['password', 'hidden', 'checkbox', 'radio', 'file', 'range', 'color']);
+
+/** True when the paste lands in a text field or a rich-text editor (never a password field). */
+function isTextTarget(e: Event): boolean {
+  for (const node of e.composedPath()) {
+    if (node instanceof HTMLTextAreaElement) return true;
+    if (node instanceof HTMLInputElement) return !SKIPPED_INPUTS.has(node.type);
+    if (node instanceof HTMLElement && node.isContentEditable) return true;
   }
-});
-
-function showAirlockToast() {
-  const existing = document.getElementById('airlock-toast');
-  if (existing) return;
-
-  const toast = document.createElement('div');
-  toast.id = 'airlock-toast';
-  toast.innerHTML = `
-    <div style="position:fixed;bottom:24px;right:24px;z-index:999999;background:#020617;border:1px solid #0284c7;color:#f8fafc;padding:12px 16px;border-radius:8px;font-family:sans-serif;box-shadow:0 10px 25px rgba(0,0,0,0.5);display:flex;align-items:center;gap:12px;font-size:13px;">
-      <span>🔒 <strong>Airlock:</strong> this may contain sensitive data — open side panel?</span>
-      <button id="airlock-close-toast" style="background:#0369a1;border:none;color:#fff;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:12px;">Dismiss</button>
-    </div>
-  `;
-  document.body.appendChild(toast);
-
-  document.getElementById('airlock-close-toast')?.addEventListener('click', () => {
-    toast.remove();
-  });
-
-  setTimeout(() => {
-    toast.remove();
-  }, 7000);
+  return false;
 }
+
+const UPDATED = 'Airlock was updated. Reload this page to use it.';
+
+/** Called from the toast's click handler, so Chrome still sees the user gesture when the worker opens the panel. */
+function openAirlock(text: string, toast: ToastHandle): void {
+  const message: OpenWithTextMessage = { type: OPEN_WITH_TEXT, text };
+  try {
+    chrome.runtime.sendMessage(message).then(
+      (res?: OpenWithTextResponse) => {
+        if (res?.ok && res.opened) toast.settle('Opened in the Airlock side panel.', 2500);
+        else if (res?.ok) toast.settle('Your text is waiting in Airlock: click the Airlock icon in the toolbar.', 10000, true);
+        else toast.settle('Airlock could not take this text. Please try again.', 6000, true);
+      },
+      () => toast.settle(UPDATED, 8000, true)
+    );
+  } catch {
+    // The extension was reloaded or updated: this page still runs the old content script.
+    toast.settle(UPDATED, 8000, true);
+  }
+}
+
+function onPaste(e: ClipboardEvent): void {
+  if (!e.isTrusted || !isTextTarget(e)) return;
+  const text = e.clipboardData?.getData('text/plain') ?? '';
+  if (!text.trim()) return;
+  // Let the page finish the paste first: the scan never delays typing.
+  window.setTimeout(() => {
+    const summary = scanText(text, { customTerms: DEFAULT_CUSTOM_TERMS });
+    if (summary.warn) showToast(describeSummary(summary), (toast) => openAirlock(text, toast));
+  }, 0);
+}
+
+window.addEventListener('paste', onPaste, true);

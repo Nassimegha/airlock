@@ -20,6 +20,17 @@ service cloud.firestore {
       return !d.keys().hasAny(['text', 'raw', 'content', 'rawText', 'originalText', 'prompt', 'payload', 'answer', 'value']);
     }
 
+    // Entity type names, plus the legacy CIN / RIB still found in older policies and receipts.
+    function entityTypeNames() {
+      return ['PERSON', 'ORG', 'HEALTH', 'ADDRESS', 'ID', 'NATIONAL_ID', 'PASSPORT', 'MONEY', 'PHONE', 'EMAIL',
+        'IBAN', 'BANK_ACCOUNT', 'CARD', 'DATE', 'CUSTOM', 'OTHER', 'CIN', 'RIB'];
+    }
+
+    // Locale pack ids: a policy's locales list can never carry free text.
+    function localeIds() {
+      return ['US', 'UK', 'EU', 'FR', 'MA', 'IN'];
+    }
+
     function validReceipt(d) {
       return d.keys().hasAll(['createdAt', 'surface', 'route', 'entityCounts', 'piiSent', 'payloadSha256', 'latencyMs', 'protectionLevel', 'uid'])
         && d.keys().hasOnly(['createdAt', 'surface', 'route', 'entityCounts', 'piiSent', 'payloadSha256', 'latencyMs', 'protectionLevel', 'model', 'grounded', 'queuedOffline', 'uid', 'demo'])
@@ -29,18 +40,31 @@ service cloud.firestore {
         && d.route in ['local', 'cloud']
         && d.protectionLevel in ['full', 'basic']
         && d.payloadSha256 is string && d.payloadSha256.matches('^[0-9a-f]{64}$')
-        && d.entityCounts is map && d.entityCounts.size() <= 20
+        && d.entityCounts is map && d.entityCounts.size() <= 20 && d.entityCounts.keys().hasOnly(entityTypeNames())
         && d.latencyMs is number && d.latencyMs >= 0
         && d.createdAt is timestamp && d.createdAt <= request.time
         && d.uid == request.auth.uid
-        && (!('model' in d) || (d.model is string && d.model.size() <= 80));
+        && (!('model' in d) || (d.model is string && d.model.size() <= 80))
+        && (!('grounded' in d) || d.grounded is bool)
+        && (!('queuedOffline' in d) || d.queuedOffline is bool)
+        && (!('demo' in d) || d.demo is bool);
+    }
+
+    function validPolicy(d) {
+      return d.keys().hasOnly(['name', 'customTerms', 'entityTypes', 'locales', 'updatedAt', 'updatedBy'])
+        && d.name is string && d.name.size() <= 80
+        && d.customTerms is list && d.customTerms.size() <= 200
+        && d.entityTypes is list && d.entityTypes.size() <= 20 && d.entityTypes.hasOnly(entityTypeNames())
+        && (!('locales' in d) || (d.locales is list && d.locales.size() <= 10 && d.locales.hasOnly(localeIds())))
+        && d.updatedAt == request.time
+        && d.updatedBy == request.auth.uid;
     }
 
     match /users/{uid} {
       allow read: if signedIn() && request.auth.uid == uid;
       allow create, update: if signedIn() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['teamId', 'updatedAt'])
-        && request.resource.data.teamId is string;
+        && request.resource.data.teamId is string && request.resource.data.teamId.size() <= 128;
       allow delete: if false;
     }
 
@@ -49,19 +73,20 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly(['name', 'createdAt', 'memberUids'])
         && request.resource.data.name is string && request.resource.data.name.size() <= 120
+        && request.resource.data.createdAt == request.time
         && request.resource.data.memberUids == [request.auth.uid];
+      // No team roles yet: any member may edit the team (demo teams have one member).
       allow update: if signedIn() && request.auth.uid in resource.data.memberUids
         && request.resource.data.keys().hasOnly(['name', 'createdAt', 'memberUids'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 120
+        && request.resource.data.memberUids is list && request.resource.data.memberUids.size() <= 50
+        && request.resource.data.createdAt == resource.data.createdAt
         && request.auth.uid in request.resource.data.memberUids;
       allow delete: if false;
 
       match /policies/{policyId} {
         allow read: if isMember(teamId);
-        allow create, update: if isMember(teamId)
-          && request.resource.data.keys().hasOnly(['name', 'customTerms', 'entityTypes', 'updatedAt', 'updatedBy'])
-          && request.resource.data.customTerms is list && request.resource.data.customTerms.size() <= 200
-          && request.resource.data.entityTypes is list && request.resource.data.entityTypes.size() <= 20
-          && request.resource.data.updatedBy == request.auth.uid;
+        allow create, update: if isMember(teamId) && validPolicy(request.resource.data);
         allow delete: if false;
       }
 

@@ -1,12 +1,7 @@
+import preset from '@airlock/ui/preset';
+
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: [
-    './sidepanel.html',
-    './src/**/*.{js,ts,jsx,tsx}',
-  ],
-  darkMode: 'class',
-  theme: {
-    extend: {},
-  },
-  plugins: [],
+  presets: [preset],
+  content: ['./sidepanel.html', './src/**/*.{ts,tsx}', '../../packages/ui/src/**/*.{ts,tsx}'],
 };

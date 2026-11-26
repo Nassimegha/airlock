@@ -1,20 +1,17 @@
 {
   "manifest_version": 3,
-  "name": "Airlock — Privacy Airlock",
+  "name": "Airlock",
   "version": "0.1.0",
-  "description": "On-device privacy masking with Gemini Nano for cloud AI workflows.",
-  "permissions": [
-    "sidePanel",
-    "contextMenus",
-    "storage",
-    "activeTab",
-    "scripting"
-  ],
-  "host_permissions": [
-    "https://chatgpt.com/*",
-    "https://gemini.google.com/*",
-    "https://claude.ai/*"
-  ],
+  "description": "Use any AI without leaking secrets: personal data is masked on your device before it reaches the cloud, then restored locally.",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": ["sidePanel", "contextMenus", "storage", "activeTab", "scripting"],
+  "host_permissions": ["https://chatgpt.com/*", "https://gemini.google.com/*", "https://claude.ai/*"],
   "background": {
     "service_worker": "src/background.ts",
     "type": "module"
@@ -24,15 +21,19 @@
   },
   "content_scripts": [
     {
-      "matches": [
-        "https://chatgpt.com/*",
-        "https://gemini.google.com/*",
-        "https://claude.ai/*"
-      ],
-      "js": ["src/content.ts"]
+      "matches": ["https://chatgpt.com/*", "https://gemini.google.com/*", "https://claude.ai/*"],
+      "js": ["src/content.ts"],
+      "run_at": "document_idle"
     }
   ],
   "action": {
-    "default_title": "Open Airlock Side Panel"
+    "default_title": "Open Airlock",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
   }
 }

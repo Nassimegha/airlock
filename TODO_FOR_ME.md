@@ -33,7 +33,16 @@ See `apps/extension/README.md`: `chrome://extensions` → **Developer mode** →
 `apps/extension/dist`. Then select text on any page → right-click → **Protect with Airlock**, and paste a text
 with an email or phone into chatgpt.com to see the warning toast.
 
-## 5. Notes from tonight
+## 5. After the "universal" refactor (locale packs)
+- The Firestore rules changed (policy `locales`, stricter checks). They were not compiled here (no Java/emulator):
+  `pnpm deploy` compiles them first and stops if there is a syntax error. Send Claude the error text if it fails.
+- The web UI with the new international samples (US clinic, UK HR, EU law memo) was not re-checked in the browser:
+  the dev server was stopped by Windows for low memory. Tests and builds pass. Quick check: `pnpm dev:web`, open
+  `/app`, click each sample, **Mask on device**, look at the tokens.
+- With every country pack on, a few product codes like "AB 12345" may be masked as IDs (safe side). You can turn
+  packs off on the **Team** page.
+
+## 6. Notes from tonight
 - The cloud call with Google Search grounding returned **429 (quota)** once; Airlock retried automatically without
   grounding and the answer came back fine. If you see it often, set Remote Config `feature_grounding` to `false`.
 - Android (Task G) not started: it needs Android Studio and your Galaxy S25.

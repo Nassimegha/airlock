@@ -2,7 +2,7 @@
 // Schema (see firestore.rules):
 //   users/{uid}                         { teamId, updatedAt }
 //   teams/{teamId}                      { name, createdAt, memberUids[] }
-//   teams/{teamId}/policies/default     { name, customTerms[], entityTypes[], updatedAt, updatedBy }
+//   teams/{teamId}/policies/default     { name, customTerms[], entityTypes[], locales[], updatedAt, updatedBy }
 //   teams/{teamId}/receipts/{id}        { createdAt, surface, route, entityCounts, piiSent=0, payloadSha256,
 //                                         latencyMs, protectionLevel, model?, grounded?, queuedOffline?, uid, demo? }
 // Receipts and policies NEVER contain raw sensitive text: only counts, a hash and metadata.
@@ -23,11 +23,14 @@ import {
   type Query,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import type { EntityType, PrivacyReceipt, TeamPolicy } from './types';
+import type { EntityType, LocaleId, PrivacyReceipt, TeamPolicy } from './types';
 import { DEFAULT_MASKED_TYPES } from './types';
+import { DEFAULT_LOCALES, normalizeLocales } from './locales';
+import { DEFAULT_CUSTOM_TERMS } from './samples';
 import type { ReceiptDraft } from './pipeline';
 
-export const DEMO_TEAM_NAME = 'Atlas Legal Casablanca';
+/** Fictional demo team created on first sign-in. */
+export const DEMO_TEAM_NAME = 'Meridian Legal Partners';
 export const DEFAULT_POLICY_ID = 'default';
 
 export const userRef = (uid: string) => doc(db, 'users', uid);
@@ -76,8 +79,9 @@ export async function ensureUserTeam(uid: string): Promise<string> {
   await setDoc(tRef, { name: DEMO_TEAM_NAME, createdAt: serverTimestamp(), memberUids: [uid] });
   await setDoc(policyRef(tRef.id), {
     name: 'Default policy',
-    customTerms: ['Dossier n°', 'Benali'],
+    customTerms: [...DEFAULT_CUSTOM_TERMS],
     entityTypes: DEFAULT_MASKED_TYPES,
+    locales: [...DEFAULT_LOCALES],
     updatedAt: serverTimestamp(),
     updatedBy: uid,
   });
@@ -85,17 +89,20 @@ export async function ensureUserTeam(uid: string): Promise<string> {
   return tRef.id;
 }
 
+/** Saves the team policy. `locales` is optional: when omitted, the stored packs are kept. */
 export async function savePolicy(
   teamId: string,
   uid: string,
-  patch: { customTerms: string[]; entityTypes: EntityType[] }
+  patch: { customTerms: string[]; entityTypes: EntityType[]; locales?: LocaleId[] }
 ): Promise<void> {
+  const locales = patch.locales === undefined ? undefined : (normalizeLocales(patch.locales) ?? []);
   await setDoc(
     policyRef(teamId),
     {
       name: 'Default policy',
       customTerms: patch.customTerms.map((t) => t.trim()).filter(Boolean).slice(0, 200),
       entityTypes: patch.entityTypes,
+      ...(locales ? { locales } : {}),
       updatedAt: serverTimestamp(),
       updatedBy: uid,
     },
@@ -131,11 +138,11 @@ export async function seedDemoReceipts(teamId: string, uid: string): Promise<voi
   const batch = writeBatch(db);
   const now = Date.now();
   const fake: Array<Partial<ReceiptDraft> & { ago: number }> = [
-    { ago: 3.2, surface: 'web', route: 'cloud', protectionLevel: 'full', entityCounts: { PERSON: 4, CIN: 1, PHONE: 1, RIB: 1, HEALTH: 2 }, latencyMs: 2140, grounded: true },
-    { ago: 2.6, surface: 'extension', route: 'local', protectionLevel: 'full', entityCounts: { PERSON: 2, EMAIL: 1 }, latencyMs: 860 },
-    { ago: 1.9, surface: 'web', route: 'local', protectionLevel: 'full', entityCounts: { PERSON: 3, HEALTH: 2, ADDRESS: 1 }, latencyMs: 1320 },
-    { ago: 1.1, surface: 'android', route: 'cloud', protectionLevel: 'basic', entityCounts: { PHONE: 2, MONEY: 1, IBAN: 1 }, latencyMs: 1780 },
-    { ago: 0.4, surface: 'extension', route: 'cloud', protectionLevel: 'full', entityCounts: { PERSON: 1, CUSTOM: 2, ID: 1 }, latencyMs: 1990 },
+    { ago: 3.2, surface: 'web', route: 'cloud', protectionLevel: 'full', entityCounts: { PERSON: 4, NATIONAL_ID: 1, PHONE: 1, BANK_ACCOUNT: 2, HEALTH: 2 }, latencyMs: 2140, grounded: true },
+    { ago: 2.6, surface: 'extension', route: 'local', protectionLevel: 'full', entityCounts: { PERSON: 2, EMAIL: 1, DATE: 1 }, latencyMs: 860 },
+    { ago: 1.9, surface: 'web', route: 'local', protectionLevel: 'full', entityCounts: { PERSON: 3, HEALTH: 3, ADDRESS: 2, NATIONAL_ID: 1 }, latencyMs: 1320 },
+    { ago: 1.1, surface: 'android', route: 'cloud', protectionLevel: 'basic', entityCounts: { PHONE: 2, MONEY: 1, IBAN: 1, CARD: 1 }, latencyMs: 1780 },
+    { ago: 0.4, surface: 'extension', route: 'cloud', protectionLevel: 'full', entityCounts: { PERSON: 2, CUSTOM: 2, ID: 1, PASSPORT: 1 }, latencyMs: 1990 },
   ];
   for (const f of fake) {
     const ref = doc(collection(db, 'teams', teamId, 'receipts'));

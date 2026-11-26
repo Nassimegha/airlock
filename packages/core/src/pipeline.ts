@@ -11,13 +11,15 @@ import type {
   PrivacyReceipt,
   ProtectionLevel,
   RouteDecision,
+  SealMode,
   Surface,
 } from './types';
 import { STRUCTURED_TYPES } from './types';
 import { TokenVault } from './tokenVault';
 import { detectRegex, TYPE_PRIORITY } from './regexMask';
 import { nanoDetect, type GenerateFn } from './nanoMask';
-import { buildMask, countByType } from './mask';
+import { buildMask, countByType, type MaskOptions } from './mask';
+import { FakeMapper, type FakeLocale } from './seal/fakeIdentity';
 import { leakCheck, TOKEN_RE, type LeakCheckOptions, type LeakCheckResult, type LeakFinding } from './leakCheck';
 import { decideRoute, type RouterMode } from './router';
 import { rehydrateDetailed } from './rehydrate';
@@ -33,6 +35,12 @@ export interface AnalyzeOptions {
   /** ONLY_ON_DEVICE generate function. When missing or failing, protection is Basic (rules only). */
   nanoGenerate?: GenerateFn;
   nanoTimeoutMs?: number;
+  /** 'tokens' (default) seals with [TYPE_n]; 'fakes' seals with realistic stand-ins. */
+  sealMode?: SealMode;
+  /** Mapper that creates and remembers fake identities (fake mode only). */
+  fakes?: FakeMapper;
+  /** Locale applied when a fake is first created for a value. */
+  fakeLocale?: FakeLocale | (string & {}) | null;
 }
 
 export interface Analysis {
@@ -43,13 +51,16 @@ export interface Analysis {
   protectionLevel: ProtectionLevel;
   nanoError?: string;
   nanoMs?: number;
-  options: Pick<AnalyzeOptions, 'customTerms' | 'types' | 'locales'>;
+  options: Pick<AnalyzeOptions, 'customTerms' | 'types' | 'locales' | 'sealMode' | 'fakes' | 'fakeLocale'>;
 }
 
 export interface MaskedView {
   vault: TokenVault;
   text: MaskResult;
   task: MaskResult;
+  sealMode?: SealMode;
+  /** The mapper that sealed this view (fake mode only). Needed to rehydrate answers. */
+  fakes?: FakeMapper;
 }
 
 /** Step 1 — detection. Rules always run; Nano adds names, health, addresses... when available. */
@@ -79,7 +90,16 @@ export async function analyze(text: string, task: string, opts: AnalyzeOptions =
     nanoMs = Date.now() - t0;
   }
 
-  return { text, task, textDetections, taskDetections, protectionLevel, nanoError, nanoMs, options: ruleOpts };
+  return {
+    text,
+    task,
+    textDetections,
+    taskDetections,
+    protectionLevel,
+    nanoError,
+    nanoMs,
+    options: { ...ruleOpts, sealMode: opts.sealMode, fakes: opts.fakes, fakeLocale: opts.fakeLocale },
+  };
 }
 
 const fold = (s: string) => stripAccents(s.toLowerCase().trim());
@@ -87,23 +107,42 @@ const fold = (s: string) => stripAccents(s.toLowerCase().trim());
 /**
  * Step 2 — masking with a vault shared by text and task. `allowValues` are values the user
  * marked as "not sensitive"; structured identifiers can never be allowed.
+ * The seal mode defaults to 'tokens'; pass MaskOptions (or AnalyzeOptions at analyze time) for
+ * 'fakes'. The vault always receives the originals, in both modes.
  */
-export function maskAnalysis(analysis: Analysis, allowValues: string[] = [], vault = new TokenVault()): MaskedView {
+export function maskAnalysis(
+  analysis: Analysis,
+  allowValues: string[] = [],
+  vault = new TokenVault(),
+  opts: MaskOptions = {}
+): MaskedView {
+  const sealMode: SealMode = opts.sealMode ?? analysis.options.sealMode ?? 'tokens';
+  const fakes = sealMode === 'fakes' ? (opts.fakes ?? analysis.options.fakes ?? new FakeMapper()) : undefined;
+  const maskOpts: MaskOptions = { sealMode, fakes, fakeLocale: opts.fakeLocale ?? analysis.options.fakeLocale };
   const allow = new Set(allowValues.map(fold));
   const keep = (d: Detection) => STRUCTURED_TYPES.includes(d.type) || !allow.has(fold(d.text));
-  const text = buildMask(analysis.text, analysis.textDetections.filter(keep), vault, analysis.options.types);
-  const task = buildMask(analysis.task, analysis.taskDetections.filter(keep), vault, analysis.options.types);
-  return { vault, text, task };
+  const text = buildMask(analysis.text, analysis.textDetections.filter(keep), vault, analysis.options.types, maskOpts);
+  const task = buildMask(analysis.task, analysis.taskDetections.filter(keep), vault, analysis.options.types, maskOpts);
+  return { vault, text, task, sealMode, ...(fakes ? { fakes } : {}) };
 }
 
-export function buildCloudPrompt(maskedTask: string, maskedText: string): string {
+export function buildCloudPrompt(maskedTask: string, maskedText: string, sealMode: SealMode = 'tokens'): string {
+  const intro =
+    sealMode === 'fakes'
+      ? 'You are a careful assistant for professional work. Personal data in the document was replaced with ' +
+        'realistic but fictitious stand-ins (fake names, addresses and numbers) before it reached you.\n' +
+        'Rules:\n' +
+        '- Keep every name, address and number exactly as written wherever you refer to it.\n' +
+        '- Never guess, invent or ask for the real values behind them; the stand-ins are not real people or accounts.\n' +
+        '- Different stand-ins are different people or items.\n'
+      : 'You are a careful assistant for professional work. Personal data in the document was replaced with ' +
+        'placeholder tokens such as [PERSON_1], [ORG_1], [NATIONAL_ID_1] or [PHONE_1] before it reached you.\n' +
+        'Rules:\n' +
+        '- Keep every token exactly as written, with its square brackets, wherever you refer to that item.\n' +
+        '- Never guess, invent or ask for the real values behind tokens.\n' +
+        '- Different token numbers are different people or items.\n';
   return (
-    'You are a careful assistant for professional work. Personal data in the document was replaced with ' +
-    'placeholder tokens such as [PERSON_1], [ORG_1], [NATIONAL_ID_1] or [PHONE_1] before it reached you.\n' +
-    'Rules:\n' +
-    '- Keep every token exactly as written, with its square brackets, wherever you refer to that item.\n' +
-    '- Never guess, invent or ask for the real values behind tokens.\n' +
-    '- Different token numbers are different people or items.\n' +
+    intro +
     '- Answer in the language of the task.\n\n' +
     `Task: ${maskedTask || 'Summarize the document.'}\n\n` +
     `Document:\n"""\n${maskedText}\n"""`
@@ -214,6 +253,10 @@ export interface RunInput {
   allowValues?: string[];
   /** Force a route (e.g. user clicked "send to cloud"); safety rules still apply. */
   forceRoute?: 'local' | 'cloud';
+  /** Overrides the seal mode carried by the masked view (defaults to it, then to 'tokens'). */
+  sealMode?: SealMode;
+  /** Fake mapper for the leak check and the rehydration (fake mode only). */
+  fakes?: FakeMapper;
 }
 
 export interface OutboxItem {
@@ -270,10 +313,13 @@ export async function run(input: RunInput, deps: RunDeps): Promise<RunOutput> {
   }
 
   // The masked payload is always built and checked, even for local runs (for the receipt and the UI).
-  const rawPayload = buildCloudPrompt(masked.task.maskedText, masked.text.maskedText);
+  const sealMode: SealMode = input.sealMode ?? masked.sealMode ?? analysis.options.sealMode ?? 'tokens';
+  const fakes = sealMode === 'fakes' ? (input.fakes ?? masked.fakes ?? analysis.options.fakes) : undefined;
+  const rawPayload = buildCloudPrompt(masked.task.maskedText, masked.text.maskedText, sealMode);
   const { payload, check, remediated } = sanitizePayload(rawPayload, masked.vault, {
     customTerms,
     allowValues: input.allowValues,
+    ...(fakes ? { fakes } : {}),
   });
   const payloadSha256 = await sha(payload);
   const base: Omit<RunOutput, 'latencyMs'> = { decision, payload, leak: check, remediated };
@@ -341,7 +387,7 @@ export async function run(input: RunInput, deps: RunDeps): Promise<RunOutput> {
 
   try {
     const cloud = await deps.cloudGenerate(payload, { grounding: !!decision.grounding });
-    const restored = rehydrateDetailed(cloud.text, masked.vault);
+    const restored = rehydrateDetailed(cloud.text, masked.vault, fakes);
     return {
       ...base,
       cloud,

@@ -18,14 +18,14 @@ If you want Claude to deploy by itself next time, allow `firebase deploy` in Cla
 2. Click **Sign in with Google** (top right) and pick your account.
 3. Open **Team**: you should see the demo team policy. Add a term, click **Save policy**.
 4. Open **Audit** → click **Add demo receipts**: 5 receipts appear in the table.
-5. Go to **Workspace**, pick a sample, **Mask on device**, **Send**. Back on **Audit**, a new receipt appears.
+5. Go to **Workspace**, pick a sample, **Seal on device**, **Send sealed**. Back on **Audit**, a new receipt appears.
 Tell Claude what you saw (or the error text).
 
 ## 3. Gemini Nano in your Chrome (Full protection)
 Playwright can't run Nano, so this was not tested by Claude.
 1. In your normal Chrome, open http://localhost:5173/app (run `pnpm dev:web` first).
 2. Bottom bar: does it say **Gemini Nano: ready** and **Full protection**?
-3. Pick the first sample, click **Mask on device** (it takes a few seconds), then **Send**.
+3. Pick the first sample, click **Seal on device** (it takes a few seconds), then **Send sealed**.
 Tell Claude: the Nano status, how long masking took, and whether names and health terms were masked.
 
 ## 4. Chrome extension
@@ -46,3 +46,14 @@ with an email or phone into chatgpt.com to see the warning toast.
 - The cloud call with Google Search grounding returned **429 (quota)** once; Airlock retried automatically without
   grounding and the answer came back fine. If you see it often, set Remote Config `feature_grounding` to `false`.
 - Android (Task G) not started: it needs Android Studio and your Galaxy S25.
+
+## 7. Android setup (needed before the Android app can be built)
+Checked 26 Nov morning: this PC has **no Java, no Android SDK, no Android Studio**, and no phone is plugged in.
+Do these in order (about 30–60 min, mostly downloads):
+1. Install Android Studio from https://developer.android.com/studio (default options;
+   it installs the SDK + a JDK automatically).
+2. Open Android Studio once and finish its setup wizard (installs platform tools + an emulator image).
+3. On the Galaxy S25: Settings → About phone → tap **Build number** 7 times → back to
+   Settings → Developer options → turn on **USB debugging**. Plug the phone into the PC
+   with a data cable and tap **Allow** on the "Allow USB debugging?" prompt.
+4. Tell Muse "Android ready" — it will verify with `adb devices` and continue the build.

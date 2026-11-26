@@ -1,0 +1,225 @@
+/**
+ * Airlock design tokens ("The Airlock", spec section 5.1 + motion tokens from 5.4).
+ *
+ * This file only declares CSS custom properties and opt-in helper classes: importing it
+ * changes nothing visually until components use the variables. Every token below is mapped
+ * 1:1 into tailwind.preset.js (same names, same values) so web and extension consume
+ * identical values; the same names are mirrored in the Compose theme on Android.
+ */
+
+:root {
+  /* Surfaces: warm ivory, light theme only. */
+  --bg: #f5f2ec;
+  --bg-elev: #fbf9f5;
+
+  /* Text: primary, secondary, tertiary/captions. */
+  --ink: #16181d;
+  --ink-2: #4a4f59;
+  --ink-3: #8a8f98;
+
+  /* Hairline borders. */
+  --line: rgba(22, 24, 29, 0.08);
+
+  /* Meaning colors: emerald = local/protected, blue = cloud, amber = warning/risk. */
+  --local: #0e9f6e;
+  --local-soft: #d7f2e6;
+  --cloud: #2f6feb;
+  --cloud-soft: #dce7fd;
+  --warn: #d98a0b;
+  --warn-soft: #fbebcb;
+
+  /* Reserved for blocked leaks only. */
+  --danger: #c2412d;
+
+  /* Liquid glass panels. */
+  --glass-clear: rgba(255, 255, 255, 0.55);
+  --glass-frost: rgba(255, 255, 255, 0.35);
+  --glass-border: rgba(255, 255, 255, 0.7);
+  --glass-border-inner: rgba(22, 24, 29, 0.06);
+
+  /* Elevation. */
+  --shadow-1:
+    0 1px 2px rgba(22, 24, 29, 0.06),
+    0 8px 24px rgba(22, 24, 29, 0.06);
+
+  /* Radius: cards, inputs, chips. */
+  --radius-card: 20px;
+  --radius-input: 14px;
+  --radius-chip: 999px;
+
+  /* Aurora background washes. */
+  --aurora-local: rgba(14, 159, 110, 0.12);
+  --aurora-cloud: rgba(47, 111, 235, 0.1);
+
+  /* Type scale. Titles use Instrument Serif, UI uses Inter, tokens/hashes/metrics use mono. */
+  --font-display: 'Instrument Serif', 'Georgia', 'Times New Roman', serif;
+  --font-sans: 'Inter Variable', 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', monospace;
+  --text-display-landing: clamp(44px, 7vw, 96px);
+  --text-display-page: clamp(30px, 4vw, 40px);
+  --leading-display: 1.05;
+  --tracking-display: -0.01em;
+  --text-ui: 14px;
+  --text-ui-lg: 16px;
+  --text-mono: 13px;
+  --text-eyebrow: 11px;
+  --tracking-eyebrow: 0.08em;
+
+  /* Spacing scale (px). */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-24: 96px;
+
+  /* Layering. The extension pill sits below only the toast. */
+  --z-base: 0;
+  --z-sticky: 20;
+  --z-toast: 60;
+  --z-modal: 80;
+  --z-extension-pill: 2147483646;
+
+  /* Breakpoints (px). Mirrored as xs/sm/lg/wide in the Tailwind preset. */
+  --breakpoint-xs: 360px;
+  --breakpoint-sm: 640px;
+  --breakpoint-lg: 1024px;
+  --breakpoint-wide: 1440px;
+
+  /* Minimum touch target. */
+  --target-min: 44px;
+
+  /* Focus ring, visible on every interactive element. */
+  --focus-ring: 2px solid var(--local);
+  --focus-ring-offset: 2px;
+
+  /* Motion tokens (spec 5.4). Springs for movement, ease-out for fades, never linear. */
+  --spring-ui-stiffness: 300;
+  --spring-ui-damping: 28;
+  --spring-pop-stiffness: 500;
+  --spring-pop-damping: 22;
+  --dur-instant: 120ms;
+  --dur-fast: 180ms;
+  --dur-med: 320ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Opt-in helpers built from the tokens above. */
+
+.glass-clear {
+  background: var(--glass-clear);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 0 0 1px var(--glass-border-inner),
+    var(--shadow-1);
+}
+
+.glass-frost {
+  background: var(--glass-frost);
+  backdrop-filter: blur(28px) saturate(120%);
+  -webkit-backdrop-filter: blur(28px) saturate(120%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 0 0 1px var(--glass-border-inner),
+    var(--shadow-1);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.text-display-landing {
+  font-family: var(--font-display);
+  font-size: var(--text-display-landing);
+  line-height: 1;
+  letter-spacing: var(--tracking-display);
+}
+
+.text-display-page {
+  font-family: var(--font-display);
+  font-size: var(--text-display-page);
+  line-height: var(--leading-display);
+  letter-spacing: var(--tracking-display);
+}
+
+.eyebrow {
+  font-family: var(--font-sans);
+  font-size: var(--text-eyebrow);
+  font-weight: 500;
+  letter-spacing: var(--tracking-eyebrow);
+  text-transform: uppercase;
+}
+
+.mono-tabular {
+  font-family: var(--font-mono);
+  font-size: var(--text-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/**
+ * Aurora background layer: fixed, behind everything, transform-only animation so it never
+ * triggers layout. Add class="aurora-layer" to one empty div per page; the two washes drift
+ * on a 60-90 s loop and freeze under prefers-reduced-motion.
+ */
+.aurora-layer {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.aurora-layer::before,
+.aurora-layer::after {
+  content: '';
+  position: absolute;
+  width: 60vmax;
+  height: 60vmax;
+  border-radius: 50%;
+  filter: blur(60px);
+  will-change: transform;
+}
+
+.aurora-layer::before {
+  left: -15vmax;
+  top: -15vmax;
+  background: radial-gradient(circle, var(--aurora-local) 0%, transparent 70%);
+  animation: aurora-drift-a 75s var(--ease-out) infinite alternate;
+}
+
+.aurora-layer::after {
+  right: -15vmax;
+  bottom: -15vmax;
+  background: radial-gradient(circle, var(--aurora-cloud) 0%, transparent 70%);
+  animation: aurora-drift-b 90s var(--ease-out) infinite alternate;
+}
+
+@keyframes aurora-drift-a {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(12vmax, 8vmax, 0) scale(1.15);
+  }
+}
+
+@keyframes aurora-drift-b {
+  from {
+    transform: translate3d(0, 0, 0) scale(1.1);
+  }
+  to {
+    transform: translate3d(-10vmax, -6vmax, 0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora-layer::before,
+  .aurora-layer::after {
+    animation: none;
+  }
+}

@@ -10,18 +10,25 @@ export default function KpiTile({
   label: string;
   value: ReactNode;
   hint?: string;
-  tone?: 'seal' | 'sky' | 'signal';
+  tone?: 'local' | 'cloud' | 'warn';
   icon?: ReactNode;
 }) {
-  const color = tone === 'seal' ? 'text-seal' : tone === 'sky' ? 'text-sky' : tone === 'signal' ? 'text-signal' : 'text-ink-100';
+  const color =
+    tone === 'local'
+      ? 'text-local'
+      : tone === 'cloud'
+        ? 'text-cloud'
+        : tone === 'warn'
+          ? 'text-warn'
+          : 'text-inkwell';
   return (
-    <div className="panel p-4">
-      <div className="flex items-center gap-2 text-[13px] text-ink-400">
+    <div className="rounded-card border border-inkwell/10 bg-paper-elev p-4 shadow-card">
+      <div className="flex items-center gap-2 text-[13px] font-medium text-inkwell-soft">
         {icon}
         {label}
       </div>
-      <div className={`mt-2 font-mono text-3xl font-semibold tabular-nums ${color}`}>{value}</div>
-      {hint && <div className="mt-1 text-xs text-ink-500">{hint}</div>}
+      <div className={`font-display mt-2 text-4xl tabular-nums ${color}`}>{value}</div>
+      {hint && <div className="mt-1 min-w-0 truncate text-xs text-inkwell-faint" title={hint}>{hint}</div>}
     </div>
   );
 }

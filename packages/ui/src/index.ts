@@ -1,3 +1,21 @@
 export { RouteBadge, ProtectionBadge, TokenChip } from './components/Badges';
 export { MaskedText } from './components/MaskedText';
 export { Tokenized, Answer } from './components/Tokenized';
+// Airlock UI foundation (spec 5.2): shared "The Airlock" components for web + extension.
+export { FOCUS_RING } from './a11y';
+export { Icon } from './components/Icon';
+export type { IconSize } from './components/Icon';
+export { Button } from './components/Button';
+export type { ButtonVariant } from './components/Button';
+export { Chip } from './components/Chip';
+export type { ChipTone } from './components/Chip';
+export { TokenPill } from './components/TokenPill';
+export { ScoreRing } from './components/ScoreRing';
+export { StatusBar } from './components/StatusBar';
+export type { NanoStatus } from './components/StatusBar';
+export { ReceiptCard } from './components/ReceiptCard';
+export { EmptyState } from './components/EmptyState';
+export { Skeleton } from './components/Skeleton';
+export { Toast, ToastRegion } from './components/Toast';
+export type { ToastTone } from './components/Toast';
+export { Dialog } from './components/Dialog';

@@ -1,8 +1,18 @@
 // Turns detections into a masked text using a TokenVault.
-import type { Detection, Entity, EntityType, MaskResult } from './types';
+import type { Detection, Entity, EntityType, MaskResult, SealMode } from './types';
 import { TokenVault, nameWords } from './tokenVault';
+import { FakeMapper, type FakeLocale } from './seal/fakeIdentity';
 import { resolveOverlaps, filterTypes } from './regexMask';
 import { NAME_PARTICLES } from './lexicon';
+
+export interface MaskOptions {
+  /** 'tokens' (default) emits [TYPE_n]; 'fakes' emits realistic stand-ins from `fakes`. */
+  sealMode?: SealMode;
+  /** Mapper that creates and remembers fake identities. Created on demand in fake mode. */
+  fakes?: FakeMapper;
+  /** Locale applied when a fake is first created for a value. */
+  fakeLocale?: FakeLocale | (string & {}) | null;
+}
 
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -51,16 +61,21 @@ export function propagate(text: string, detections: Detection[]): Detection[] {
 
 /**
  * Builds the masked text. Detections are propagated, filtered by type (structured identifiers are
- * always kept), then overlapping spans are merged.
+ * always kept), then overlapping spans are merged. The vault always receives the originals, in
+ * both seal modes, so the leak check guards the same values. In fake mode the masked text carries
+ * fakes while each entity keeps its token and original text plus the fake string.
  */
 export function buildMask(
   text: string,
   detections: Detection[],
   vault: TokenVault,
-  types?: EntityType[]
+  types?: EntityType[],
+  opts: MaskOptions = {}
 ): MaskResult {
+  const sealMode: SealMode = opts.sealMode ?? 'tokens';
   const resolved = resolveOverlaps(text, filterTypes(propagate(text, detections), types));
   const tokens = vault.assign(resolved);
+  const mapper = sealMode === 'fakes' ? (opts.fakes ?? new FakeMapper()) : undefined;
   const entities: Entity[] = resolved.map((d, i) => ({
     id: `${d.start}-${d.end}`,
     type: d.type,
@@ -68,13 +83,15 @@ export function buildMask(
     start: d.start,
     end: d.end,
     token: tokens[i],
+    ...(mapper ? { fake: mapper.toFake(d.type, d.text, opts.fakeLocale) } : {}),
     source: d.source,
     confidence: d.confidence,
   }));
+  const surface = (e: Entity): string => (sealMode === 'fakes' && e.fake ? e.fake : e.token);
   let masked = '';
   let cursor = 0;
   for (const e of entities) {
-    masked += text.slice(cursor, e.start) + e.token;
+    masked += text.slice(cursor, e.start) + surface(e);
     cursor = e.end;
   }
   masked += text.slice(cursor);
@@ -83,15 +100,25 @@ export function buildMask(
     entities,
     tokensCount: new Set(entities.map((e) => e.token)).size,
     originalText: text,
+    sealMode,
   };
 }
 
-/** Rebuilds the masked text while some entities are left visible on purpose (user un-masked them). */
-export function applyMask(text: string, entities: Entity[], unmaskedIds: Set<string> = new Set()): string {
+/**
+ * Rebuilds the masked text while some entities are left visible on purpose (user un-masked them).
+ * In fake mode the sealed surface is the fake string (falling back to the token when missing).
+ */
+export function applyMask(
+  text: string,
+  entities: Entity[],
+  unmaskedIds: Set<string> = new Set(),
+  sealMode: SealMode = 'tokens'
+): string {
   let out = '';
   let cursor = 0;
   for (const e of [...entities].sort((a, b) => a.start - b.start)) {
-    out += text.slice(cursor, e.start) + (unmaskedIds.has(e.id) ? e.text : e.token);
+    const sealed = sealMode === 'fakes' && e.fake ? e.fake : e.token;
+    out += text.slice(cursor, e.start) + (unmaskedIds.has(e.id) ? e.text : sealed);
     cursor = e.end;
   }
   return out + text.slice(cursor);

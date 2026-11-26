@@ -11,9 +11,12 @@ import {
   TokenVault,
   type Analysis,
   type EntityType,
+  type FakeLocale,
+  type FakeMapper,
   type MaskedView,
   type OutboxItem,
   type RunOutput,
+  type SealMode,
 } from '@airlock/core';
 import { localGenerate, makeCloudGenerate, nanoGenerate } from '@airlock/core/firebase';
 import { saveReceipt } from '@airlock/core/firestore';
@@ -21,9 +24,20 @@ import { useSession } from './session';
 
 export type ForceRoute = 'auto' | 'local' | 'cloud';
 
+/** How entities are sealed: opaque tokens (default) or realistic fake identities. */
+export interface SealChoice {
+  mode: SealMode;
+  /** Mapper that creates and remembers fakes. The component owns it in a ref. */
+  fakes?: FakeMapper;
+  fakeLocale?: FakeLocale | (string & {}) | null;
+}
+
 const outbox = new IdbOutboxStore();
-/** Vaults of queued requests, kept in memory so answers can be restored when the outbox flushes. */
-const outboxVaults = new Map<string, TokenVault>();
+/**
+ * Vaults (and fake mappers) of queued requests, kept in memory so answers can be
+ * restored when the outbox flushes. Never persisted: originals stay in React memory.
+ */
+const outboxVaults = new Map<string, { vault: TokenVault; fakes?: FakeMapper }>();
 
 export interface FlushedAnswer {
   id: string;
@@ -51,7 +65,9 @@ export function useAirlock() {
   const { settings, policy, online, nano, user, teamId } = useSession();
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [allow, setAllow] = useState<string[]>([]);
+  const [seal, setSeal] = useState<SealChoice>({ mode: 'tokens' });
   const [masking, setMasking] = useState(false);
+  const [maskError, setMaskError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [output, setOutput] = useState<RunOutput | null>(null);
   const [receiptError, setReceiptError] = useState<string | null>(null);
@@ -71,13 +87,15 @@ export function useAirlock() {
   );
 
   // `display` masks everything (so un-masked spans stay clickable); `masked` is what is sent.
-  // Both share one vault, so a value keeps the same token in the view and in the payload.
+  // Both share one vault (and one fake mapper), so a value keeps the same token or fake
+  // in the view and in the payload.
   const views = useMemo(() => {
     if (!analysis) return null;
     const vault = new TokenVault();
-    const display = maskAnalysis(analysis, [], vault);
-    return { display, masked: maskAnalysis(analysis, allow, vault) };
-  }, [analysis, allow]);
+    const maskOpts = { sealMode: seal.mode, fakes: seal.fakes, fakeLocale: seal.fakeLocale };
+    const display = maskAnalysis(analysis, [], vault, maskOpts);
+    return { display, masked: maskAnalysis(analysis, allow, vault, maskOpts) };
+  }, [analysis, allow, seal]);
   const masked: MaskedView | null = views?.masked ?? null;
 
   useEffect(() => {
@@ -93,6 +111,7 @@ export function useAirlock() {
     async (text: string, task: string) => {
       const id = ++runId.current;
       setMasking(true);
+      setMaskError(null);
       setOutput(null);
       try {
         const a = await analyze(text, task, {
@@ -101,16 +120,35 @@ export function useAirlock() {
           locales,
           nanoGenerate: nanoAvailable ? nanoGenerate : undefined,
           nanoTimeoutMs: 45000,
+          sealMode: seal.mode,
+          fakes: seal.fakes,
+          fakeLocale: seal.fakeLocale,
         });
         if (id !== runId.current) return;
         setAllow([]);
         setAnalysis(a);
+      } catch (err) {
+        if (id !== runId.current) return;
+        setAnalysis(null);
+        setMaskError(err instanceof Error ? err.message : String(err));
       } finally {
         if (id === runId.current) setMasking(false);
       }
     },
-    [customTerms, types, locales, nanoAvailable]
+    [customTerms, types, locales, nanoAvailable, seal]
   );
+
+  /** Switches tokens/fakes on the current analysis without re-running detection. */
+  const reseal = useCallback((choice: SealChoice) => {
+    setSeal(choice);
+    setOutput(null);
+  }, []);
+
+  /** Cancels a running mask. The late result is discarded; nothing was sent. */
+  const cancelMask = useCallback(() => {
+    runId.current++;
+    setMasking(false);
+  }, []);
 
   const reset = useCallback(() => {
     runId.current++;
@@ -118,6 +156,7 @@ export function useAirlock() {
     setAllow([]);
     setOutput(null);
     setMasking(false);
+    setMaskError(null);
   }, []);
 
   const toggleAllow = useCallback((value: string) => {
@@ -144,6 +183,8 @@ export function useAirlock() {
             surface: 'web',
             allowValues: allow,
             forceRoute: force === 'auto' ? undefined : force,
+            sealMode: seal.mode,
+            fakes: seal.mode === 'fakes' ? (masked.fakes ?? seal.fakes) : undefined,
           },
           { localGenerate: nanoAvailable ? localGenerate : undefined, cloudGenerate }
         );
@@ -158,7 +199,10 @@ export function useAirlock() {
         }
         if (out.outboxItem) {
           await outbox.put(out.outboxItem);
-          outboxVaults.set(out.outboxItem.id, masked.vault);
+          outboxVaults.set(out.outboxItem.id, {
+            vault: masked.vault,
+            ...(masked.fakes ? { fakes: masked.fakes } : {}),
+          });
           refreshQueue();
         }
         if (out.receipt && user && teamId) {
@@ -170,7 +214,7 @@ export function useAirlock() {
         setRunning(false);
       }
     },
-    [analysis, masked, online, nanoAvailable, settings, allow, cloudGenerate, user, teamId, refreshQueue]
+    [analysis, masked, online, nanoAvailable, settings, allow, seal, cloudGenerate, user, teamId, refreshQueue]
   );
 
   // Back online: send queued masked requests, restore answers with the in-memory vault.
@@ -186,9 +230,13 @@ export function useAirlock() {
         const answers: FlushedAnswer[] = [];
         for (const r of results) {
           if (!r.result) continue;
-          const vault = outboxVaults.get(r.item.id);
+          const stored = outboxVaults.get(r.item.id);
           outboxVaults.delete(r.item.id);
-          answers.push({ id: r.item.id, answer: vault ? rehydrate(r.result.text, vault) : r.result.text, restored: !!vault });
+          answers.push({
+            id: r.item.id,
+            answer: stored ? rehydrate(r.result.text, stored.vault, stored.fakes) : r.result.text,
+            restored: !!stored,
+          });
           if (user && teamId) {
             saveReceipt(teamId, user.uid, {
               surface: r.item.surface,
@@ -217,7 +265,9 @@ export function useAirlock() {
     masked,
     display: views?.display ?? null,
     allow,
+    sealMode: seal.mode,
     masking,
+    maskError,
     running,
     output,
     receiptError,
@@ -226,7 +276,10 @@ export function useAirlock() {
     stats,
     nanoAvailable,
     customTerms,
+    cloudGenerate,
     mask,
+    cancelMask,
+    reseal,
     reset,
     toggleAllow,
     send,

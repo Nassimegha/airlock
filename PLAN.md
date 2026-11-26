@@ -2,6 +2,14 @@
 
 Status as of 25 Nov 2026 (night). `[x]` done and verified, `[~]` done but not verified on real hardware, `[ ]` to do.
 
+## V2 build (per `CLAUDE_CODE_PROMPT_V2.md`)
+- [x] Phase 1 core expansion: `guard/` (privacy score, receipts), `seal/fakeIdentity.ts`, `leakCheck` fakes option, 42 fixtures + corpus tests (269 core tests green)
+- [x] Phase 2 web UI rebuild: pipeline fake-mode (8 tests) → tokens + 11 shared components → `/app` 3-zone + motion → landing/team/audit/`/verify` → gates green (277 core + 34 ext tests, screenshots at 1440+375, 0 overflow)
+- [~] Real-Chrome pass still needed: Nano highlight, cloud send visuals, receipt save, sign-in flows (cannot run headless)
+- [ ] Phase 3 extension: in-page intercept + rehydrate on ChatGPT/Gemini/Claude, light-theme restyle, team-spaces backend (invite codes)
+- [ ] Phase 4 Android: share sheet, Nano on S25 (Basic fallback if Nano unavailable by Sat 14:00)
+- [ ] Evidence pack (`docs/evidence/` + `pnpm bench` metrics), architecture diagram, README, video script, submission text, deploy, final review
+
 ## Core logic (`packages/core`)
 - [x] `regexMask`: Moroccan + international patterns, team custom terms, overlap resolution
 - [x] `nanoMask`: `ONLY_ON_DEVICE`, structured JSON `[{type,text}]`, robust parsing, span location, chunking, timeout

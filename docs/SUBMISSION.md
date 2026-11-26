@@ -1,62 +1,98 @@
-# Airlock: submission text
+# Airlock — Devpost submission text (DRAFT)
 
-## Name
-Airlock
+> Draft written before the final review gate. Before submitting, re-check every
+> claim against the shipped app and `docs/evidence/`. Links marked `<…>` are filled on submission day.
+>
+> - Live demo: https://airlock-hybrid-2a1e8.web.app
+> - Code (Apache-2.0): https://github.com/Nassimegha/airlock
+> - Video: <YouTube link>
 
-## Tagline
-Use any AI at work without leaking a single secret.
+## Inspiration
 
-## Links
-- Live demo: https://airlock-hybrid-2a1e8.web.app
-- Code (Apache-2.0): https://github.com/Nassimegha/airlock
-- Video: <YouTube link>
+Every day, people paste patient notes, HR cases, client memos and support tickets
+into AI chatbots. Names, social security numbers, bank details and health
+information end up on third-party servers — against privacy law and company
+policy. Companies respond by banning AI tools, and employees just use them on
+their phones. We wanted a third option: say yes to AI, with a privacy airlock
+in front of it.
 
-## Description
+## What it does
 
-**The problem.** People paste patient notes, HR cases, client memos and support tickets into AI chatbots every day.
-Names, social security numbers, bank details and health information end up on third-party servers, against privacy
-law and company policy. Banning AI doesn't work: people just use it on their phones.
+Airlock is a universal privacy layer for any AI, in any industry, in any country.
+**Use any AI. Leak nothing.**
 
-**What Airlock does.** Airlock is a privacy airlock between people and cloud AI, built on Firebase AI Logic hybrid
-inference:
+1. **Detect (on-device).** Gemini Nano plus deterministic rules find personal
+   data while you type: names, emails, phones, addresses, national IDs and
+   passports, bank accounts, IBANs and cards, health data, amounts, dates of
+   birth, and your team's own secret terms. Country formats are pluggable
+   locale packs (US, UK, EU, France, Morocco, India).
+2. **Seal (on-device).** Each value becomes a stable token like `[PERSON_1]`
+   ("Mr van der Berg" joins the same token as his full name) — or, optionally,
+   a realistic locale-appropriate fake identity. A privacy score (0–100) shows
+   what is still at risk and can block sending under your threshold.
+3. **Pass (cloud).** A router picks where each task runs and explains why in one
+   line. Simple tasks never leave the device. Heavy tasks go to cloud Gemini on
+   sealed text only, with Google Search grounding when needed. Offline, sealed
+   requests wait in an outbox.
+4. **Return (on-device).** The answer comes back with real values restored
+   locally — including live inside ChatGPT, Gemini and Claude through the
+   Chrome extension, which seals prompts in the page and rehydrates replies
+   as they stream.
 
-1. **Mask, on-device.** Gemini Nano (`InferenceMode.ONLY_ON_DEVICE`, structured JSON output) and deterministic rules
-   find personal data: names, emails, phones, addresses, national IDs and passports, bank accounts, IBANs and cards,
-   health data, amounts, dates of birth and the team's own secret terms. Each value becomes a stable token like
-   `[PERSON_1]`; aliases ("Mr van der Berg") join the same token as the full name.
-2. **Reason, in the cloud.** A router picks where each task runs and explains why in one line. Simple tasks
-   (summaries, translations) run fully on-device. Heavy tasks (drafting, legal reasoning, fresh facts with Google
-   Search grounding) go to Gemini with `ONLY_IN_CLOUD`, on masked text only.
-3. **Restore, on-device.** Tokens in the answer are swapped back with the real values locally.
+The hard rule, enforced by tests: raw text only ever meets an on-device model.
+Every outgoing payload passes a leak check (no original value, no ID, phone,
+email, card or bank pattern, no team term) — if it fails, nothing is sent.
+Each send writes a verifiable privacy receipt: entity counts, route, latency,
+PII sent = 0, and the SHA-256 of exactly what left the device. Anyone can
+recompute the hash on the `/verify` page. Feeling skeptical? The
+"Try to break it" button asks the cloud who the person is — from sealed text —
+and shows its real answer.
 
-**The hard rule.** Raw text only ever meets an on-device model. There is no raw cloud fallback: if Nano fails, the
-cloud still only receives the masked payload, and every outgoing payload must pass a leak check (no original value,
-no ID, phone, email, card or bank pattern, no team term). Without Nano, Airlock still works with rule-based
-"Basic protection" and says so clearly. Offline, masked requests wait in an IndexedDB outbox.
+## How we built it
 
-**Universal by design.** Country formats are pluggable locale packs (US, UK, EU, France, Morocco, India) enabled per
-team, on top of an international core with checksums (IBAN mod-97, Luhn).
+A pnpm monorepo with a framework-free TypeScript core (`detection → sealing →
+routing → cloud → rehydrate → leak check`), consumed by a Vite + React web app,
+a Chrome MV3 extension (side panel + in-page adapters), and a Kotlin/Compose
+Android app with a share-sheet target. Firebase AI Logic hybrid inference does
+the heavy lifting: `ONLY_ON_DEVICE` for detection, local answers and restore,
+`ONLY_IN_CLOUD` for sealed reasoning. Auth + Firestore sync team policies and
+audit receipts live; Remote Config (model, router mode, locales, feature flags,
+kill switch) updates running clients in real time; App Check enforces genuine
+clients on every call. 300+ Vitest tests include a 42-fixture multilingual
+corpus asserting masked output, leak checks and rehydration round-trips, plus a
+Playwright end-to-end test proving zero PII in every network request body.
 
-**Trust you can check.** The "What Google saw" panel shows the exact request sent to the cloud. Each request writes
-a privacy receipt to Firestore with entity counts and a SHA-256 hash of the payload, never text; Firestore security
-rules reject any receipt with a text field or with `piiSent != 0`. A compliance dashboard shows protected items,
-cloud calls avoided and "PII sent: 0".
+## Challenges we ran into
 
-**Surfaces.** Web app, Chrome extension (side panel, context menu, and a warning when you paste sensitive data into
-ChatGPT, Gemini or Claude), and an Android app that receives text from the share sheet.
+- Making Nano reliable: structured JSON output, tolerant parsing, span
+  re-location, chunking, timeouts — with deterministic rules as a safety net
+  ("Basic protection" when Nano is missing, stated honestly).
+- Proving a negative: the leak test asserts the cloud is never called with a
+  payload that fails the check, including fallbacks, retries, and the offline
+  outbox flush.
+- Extension surgery: sealing prompts inside three different chat apps and
+  rehydrating streaming replies via MutationObserver without breaking their UI.
 
-## How we used Firebase
-- **Firebase AI Logic hybrid inference** (Gemini Developer API): `ONLY_ON_DEVICE` for detection and on-device answers,
-  `ONLY_IN_CLOUD` for masked reasoning with Google Search grounding, `PREFER_ON_DEVICE` on the debug page.
-- **Remote Config** with real-time updates: cloud model, router mode, masked types, outbox and grounding flags.
-- **Cloud Firestore** with offline persistence and strict rules: team policies, create-only privacy receipts.
-- **Authentication** (Google), **App Check** (reCAPTCHA Enterprise on web, Play Integrity on Android), **Hosting**.
+## Accomplishments that we're proud of
 
-## Challenges
-- Making Nano's output reliable: structured output schema, tolerant JSON parsing, span re-location in the original
-  text, chunking and timeouts, with rules as a safety net.
-- Proving the hard rule: tests show the cloud function is never called with a payload that fails the leak check,
-  including on fallbacks and retries.
+- A real hybrid pipeline where the privacy boundary is architectural, not a promise.
+- Evidence over claims: receipts, hashes, benchmarks, and a break-it button.
+- Universal by design: six locale packs with checksum-validated detectors.
+
+## What we learned
+
+On-device AI changes the trust equation: when raw data provably never leaves,
+features that were "too risky" (HR grievances, patient notes in AI tools)
+become safe. Small models + good rules beat a big model for detection
+reliability — and every claim needs a receipt.
 
 ## What's next
-More locale packs, an admin view for policy rollout, and on-device restore inside the chat page itself.
+
+More locale packs, policy rollout for admins, on-device image redaction for
+document photos, and a hosted team tier.
+
+## Built with
+
+Firebase AI Logic (hybrid inference), Cloud Firestore, Authentication,
+Remote Config, App Check, Hosting, Gemini Nano, React, Chrome Extensions,
+Kotlin + Compose.

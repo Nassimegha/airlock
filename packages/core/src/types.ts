@@ -109,15 +109,21 @@ export interface Entity {
   start: number;
   end: number;
   token: string;
+  /** Fake stand-in used in place of the token when sealMode is 'fakes'. */
+  fake?: string;
   source?: DetectionSource;
   confidence?: number;
 }
+
+/** How sealed text carries entities: opaque tokens (default) or realistic fake identities. */
+export type SealMode = 'tokens' | 'fakes';
 
 export interface MaskResult {
   maskedText: string;
   entities: Entity[];
   tokensCount: number;
   originalText: string;
+  sealMode?: SealMode;
 }
 
 export type ProtectionLevel = 'full' | 'basic';

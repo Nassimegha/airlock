@@ -10,6 +10,7 @@ import {
   type LocaleId,
 } from '@airlock/core';
 import { savePolicy } from '@airlock/core/firestore';
+import { Button, Chip, FOCUS_RING, Icon } from '@airlock/ui';
 import { useSession } from '../lib/session';
 import SignInGate from '../components/SignInGate';
 
@@ -32,16 +33,45 @@ const TYPE_INFO: Record<string, string> = {
 };
 const ALWAYS_ON = STRUCTURED_TYPES;
 
+type PolicyDraft = { customTerms: string[]; entityTypes: EntityType[]; locales?: LocaleId[] };
+
 export default function Team() {
   return (
     <SignInGate title="Team policy" why="Sign in with Google to edit what your team always masks. Policies sync live to every device.">
-      <PolicyEditor />
+      <PolicyContainer />
     </SignInGate>
   );
 }
 
-function PolicyEditor() {
+function PolicyContainer() {
   const { policy, policyLive, teamId, user } = useSession();
+  return (
+    <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 sm:px-6">
+      <PolicyEditor
+        policy={policy}
+        live={policyLive}
+        onSave={async (draft) => {
+          if (!teamId || !user) throw new Error('Sign in first.');
+          await savePolicy(teamId, user.uid, {
+            customTerms: draft.customTerms,
+            entityTypes: [...new Set([...draft.entityTypes, ...ALWAYS_ON])],
+            locales: draft.locales,
+          });
+        }}
+      />
+    </main>
+  );
+}
+
+function PolicyEditor({
+  policy,
+  live,
+  onSave,
+}: {
+  policy: PolicyDraft;
+  live: boolean;
+  onSave: (draft: { customTerms: string[]; entityTypes: EntityType[]; locales: LocaleId[] }) => Promise<void>;
+}) {
   const [terms, setTerms] = useState<string[]>(policy.customTerms);
   const [types, setTypes] = useState<EntityType[]>(policy.entityTypes);
   const [locales, setLocales] = useState<LocaleId[]>(policy.locales ?? DEFAULT_LOCALES);
@@ -79,16 +109,12 @@ function PolicyEditor() {
     setLocales((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
   const save = async () => {
-    if (!teamId || !user) return;
     setState('saving');
+    setError('');
     try {
-      await savePolicy(teamId, user.uid, {
-        customTerms: terms,
-        entityTypes: [...new Set([...types, ...ALWAYS_ON])],
-        locales,
-      });
+      await onSave({ customTerms: terms, entityTypes: [...types], locales: [...locales] });
       setState('saved');
-      setTimeout(() => setState('idle'), 1800);
+      window.setTimeout(() => setState((s) => (s === 'saved' ? 'idle' : s)), 1800);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setState('error');
@@ -96,32 +122,68 @@ function PolicyEditor() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-3xl flex-1 px-5 py-8">
+    <>
       <div className="flex flex-wrap items-end gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink-100">Team policy</h1>
-          <p className="mt-1 text-sm text-ink-400">
-            Applies to the web app and the extension. {policyLive ? 'Synced live with Firestore.' : 'Connecting…'}
+        <div className="min-w-0">
+          <p className="eyebrow text-inkwell-faint">Team policy</p>
+          <h1 className="font-display mt-1 text-display-page">What your team always masks</h1>
+          <p className="mt-2 text-sm leading-loose text-inkwell-soft">
+            Applies to the web app and the extension.{' '}
+            {live ? (
+              <Chip tone="local" icon={Check}>Synced live</Chip>
+            ) : (
+              <Chip icon={Loader2}>Connecting…</Chip>
+            )}
           </p>
         </div>
-        <button type="button" onClick={save} disabled={!dirty || state === 'saving'} className="btn-primary ml-auto">
-          {state === 'saving' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : state === 'saved' ? <Check className="h-4 w-4" aria-hidden /> : null}
-          {state === 'saved' ? 'Saved' : 'Save policy'}
-        </button>
+        <div className="ml-auto flex items-center gap-2">
+          {dirty && state !== 'saving' && (
+            <span className="inline-flex items-center gap-1.5 text-xs text-inkwell-soft" role="status">
+              <span className="h-2 w-2 rounded-full bg-warn" aria-hidden />
+              Unsaved changes
+            </span>
+          )}
+          <Button onClick={() => void save()} disabled={!dirty || state === 'saving'} loading={state === 'saving'}>
+            {state === 'saved' ? (
+              <>
+                <Icon icon={Check} size="sm" /> Saved
+              </>
+            ) : state === 'saving' ? (
+              'Saving…'
+            ) : (
+              'Save policy'
+            )}
+          </Button>
+        </div>
       </div>
-      {state === 'error' && <p className="mt-3 text-sm text-alert">Could not save: {error}</p>}
+      {state === 'error' && (
+        <div role="alert" className="mt-4 rounded-input border border-danger/30 bg-danger/10 p-4 text-sm text-inkwell">
+          <p className="font-semibold">Could not save the policy</p>
+          <p className="mt-1 text-inkwell-soft">{error || 'Something went wrong. Your changes are still here.'}</p>
+          <div className="mt-3">
+            <Button variant="ghost" onClick={() => void save()}>
+              Try again
+            </Button>
+          </div>
+        </div>
+      )}
 
-      <section className="panel mt-6 p-5" aria-labelledby="terms-title">
-        <h2 id="terms-title" className="font-semibold text-ink-100">
+      <section className="mt-6 rounded-card border border-inkwell/10 bg-paper-elev p-5 shadow-card" aria-labelledby="terms-title">
+        <h2 id="terms-title" className="text-base font-semibold text-inkwell">
           Team terms
         </h2>
-        <p className="mt-1 text-sm text-ink-400">Client names, case numbers, project code names. Always masked, on every device.</p>
-        <div className="field mt-4 flex min-h-[44px] flex-wrap items-center gap-1.5 py-1.5">
+        <p className="mt-1 text-sm text-inkwell-soft">Client names, case numbers, project code names. Always masked, on every device.</p>
+        <div className="mt-4 flex min-h-touch flex-wrap items-center gap-1.5 rounded-input border border-inkwell/15 bg-paper px-3 py-1.5">
           {terms.map((t) => (
-            <span key={t} className="inline-flex items-center gap-1 rounded-lg border border-ink-700 bg-ink-850 py-0.5 pl-2 pr-1 text-[13px] text-ink-100">
+            <span key={t} className="inline-flex items-center gap-1 rounded-lg border border-inkwell/15 bg-paper-elev py-0.5 pl-2.5 pr-1 text-[13px] text-inkwell">
               {t}
-              <button type="button" onClick={() => setTerms(terms.filter((x) => x !== t))} className="rounded p-0.5 text-ink-400 hover:bg-ink-700 hover:text-ink-100" aria-label={`Remove ${t}`}>
-                <X className="h-3 w-3" />
+              <button
+                type="button"
+                onClick={() => setTerms(terms.filter((x) => x !== t))}
+                className={`flex min-h-[28px] min-w-[28px] items-center justify-center rounded-md text-inkwell-soft transition duration-fast ease-airlock hover:bg-inkwell/10 hover:text-inkwell ${FOCUS_RING}`}
+                aria-label={`Remove ${t}`}
+              >
+                <X className="h-3.5 w-3.5" aria-hidden />
               </button>
             </span>
           ))}
@@ -131,41 +193,41 @@ function PolicyEditor() {
             onKeyDown={onKey}
             onBlur={addTerm}
             placeholder={terms.length ? 'Add a term…' : 'e.g. Project Falcon, Case No.'}
-            className="min-w-[10rem] flex-1 bg-transparent py-1 text-sm outline-none placeholder:text-ink-500"
+            className={`min-w-[10rem] flex-1 bg-transparent py-1 text-sm text-inkwell outline-none placeholder:text-inkwell-faint ${FOCUS_RING} rounded`}
             aria-label="Add a team term"
           />
         </div>
-        <p className="mt-2 text-xs text-ink-500">Press Enter to add. Only the terms are stored, never the documents they appear in.</p>
+        <p className="mt-2 text-xs text-inkwell-faint">Press Enter to add. Only the terms are stored, never the documents they appear in.</p>
       </section>
 
-      <section className="panel mt-4 p-5" aria-labelledby="types-title">
-        <h2 id="types-title" className="font-semibold text-ink-100">
+      <section className="mt-4 rounded-card border border-inkwell/10 bg-paper-elev p-5 shadow-card" aria-labelledby="types-title">
+        <h2 id="types-title" className="text-base font-semibold text-inkwell">
           What to mask
         </h2>
-        <p className="mt-1 text-sm text-ink-400">Identifiers, phones, emails and bank numbers are always masked.</p>
+        <p className="mt-1 text-sm text-inkwell-soft">Identifiers, phones, emails and bank numbers are always masked.</p>
         <ul className="mt-4 grid gap-2 sm:grid-cols-2">
           {DEFAULT_MASKED_TYPES.map((t) => {
             const locked = ALWAYS_ON.includes(t);
             const on = locked || types.includes(t);
             return (
-              <li key={t}>
+              <li key={t} className="min-w-0">
                 <label
-                  className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition ${
-                    on ? 'border-ink-600 bg-ink-850' : 'border-ink-800 bg-ink-950'
-                  } ${locked ? 'cursor-default' : 'hover:border-ink-600'}`}
+                  className={`flex min-h-touch cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition duration-fast ease-airlock ${
+                    on ? 'border-local/40 bg-local-soft/50' : 'border-inkwell/10 bg-paper'
+                  } ${locked ? 'cursor-default' : 'hover:border-inkwell/25'}`}
                 >
                   <input type="checkbox" className="peer sr-only" checked={on} disabled={locked} onChange={() => toggle(t)} />
                   <span
-                    className={`relative h-5 w-9 shrink-0 rounded-full transition peer-focus-visible:ring-2 peer-focus-visible:ring-seal/60 ${on ? 'bg-seal' : 'bg-ink-700'}`}
+                    className={`relative h-5 w-9 shrink-0 rounded-full transition duration-fast ease-airlock peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-local ${on ? 'bg-local' : 'bg-inkwell/20'}`}
                     aria-hidden
                   >
-                    <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-ink-950 transition ${on ? 'left-[18px]' : 'left-0.5'}`} />
+                    <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition duration-fast ease-airlock ${on ? 'left-[18px]' : 'left-0.5'}`} />
                   </span>
                   <span className="min-w-0">
-                    <span className="block font-mono text-xs font-semibold text-ink-100">{t}</span>
-                    <span className="block truncate text-xs text-ink-400">{TYPE_INFO[t]}</span>
+                    <span className="mono-tabular block font-semibold text-inkwell">{t}</span>
+                    <span className="block truncate text-xs text-inkwell-soft">{TYPE_INFO[t]}</span>
                   </span>
-                  {locked && <span className="ml-auto text-[11px] text-ink-500">Always</span>}
+                  {locked && <span className="ml-auto shrink-0 text-[11px] text-inkwell-faint">Always</span>}
                 </label>
               </li>
             );
@@ -173,45 +235,45 @@ function PolicyEditor() {
         </ul>
       </section>
 
-      <section className="panel mt-4 p-5" aria-labelledby="locales-title">
-        <h2 id="locales-title" className="font-semibold text-ink-100">
+      <section className="mt-4 rounded-card border border-inkwell/10 bg-paper-elev p-5 shadow-card" aria-labelledby="locales-title">
+        <h2 id="locales-title" className="text-base font-semibold text-inkwell">
           Country formats
         </h2>
-        <p className="mt-1 text-sm text-ink-400">
+        <p className="mt-1 text-sm text-inkwell-soft">
           {INTERNATIONAL_CORE.label}: {INTERNATIONAL_CORE.description}
         </p>
         <ul className="mt-4 grid gap-2 sm:grid-cols-2">
           {LOCALE_PACKS.map((pack) => {
             const on = locales.includes(pack.id);
             return (
-              <li key={pack.id}>
+              <li key={pack.id} className="min-w-0">
                 <label
-                  className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition ${
-                    on ? 'border-ink-600 bg-ink-850' : 'border-ink-800 bg-ink-950'
-                  } hover:border-ink-600`}
+                  className={`flex min-h-touch cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition duration-fast ease-airlock hover:border-inkwell/25 ${
+                    on ? 'border-local/40 bg-local-soft/50' : 'border-inkwell/10 bg-paper'
+                  }`}
                 >
                   <input type="checkbox" className="peer sr-only" checked={on} onChange={() => toggleLocale(pack.id)} />
                   <span
-                    className={`relative h-5 w-9 shrink-0 rounded-full transition peer-focus-visible:ring-2 peer-focus-visible:ring-seal/60 ${on ? 'bg-seal' : 'bg-ink-700'}`}
+                    className={`relative h-5 w-9 shrink-0 rounded-full transition duration-fast ease-airlock peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-local ${on ? 'bg-local' : 'bg-inkwell/20'}`}
                     aria-hidden
                   >
-                    <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-ink-950 transition ${on ? 'left-[18px]' : 'left-0.5'}`} />
+                    <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition duration-fast ease-airlock ${on ? 'left-[18px]' : 'left-0.5'}`} />
                   </span>
                   <span className="min-w-0">
-                    <span className="block text-xs font-semibold text-ink-100">
-                      {pack.label} <span className="font-mono text-ink-500">{pack.id}</span>
+                    <span className="block text-xs font-semibold text-inkwell">
+                      {pack.label} <span className="mono-tabular font-normal text-inkwell-faint">{pack.id}</span>
                     </span>
-                    <span className="block truncate text-xs text-ink-400">{pack.examples.join(' · ')}</span>
+                    <span className="block truncate text-xs text-inkwell-soft">{pack.examples.join(' · ')}</span>
                   </span>
                 </label>
               </li>
             );
           })}
         </ul>
-        <p className="mt-2 text-xs text-ink-500">
+        <p className="mt-2 text-xs text-inkwell-faint">
           The leak check always scans every format, even from a disabled pack: disabling only affects detection.
         </p>
       </section>
-    </main>
+    </>
   );
 }

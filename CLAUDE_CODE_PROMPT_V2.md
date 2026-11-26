@@ -106,6 +106,8 @@ Web, extension and Android (port of the same rules/tests in Kotlin, or shared te
 
 **Concept:** Swiss editorial × liquid glass. Light, premium, calm. It must look like a design studio made it, **not** a generic dark SaaS or glassmorphism template. No purple gradients, no neon, no stock 3D blobs, no emoji as icons (use Lucide, 1.5px stroke).
 
+**Engineering rules:** build every shared element once in `packages/ui` (tokens, buttons, chips, token pills, score ring, status bar, receipt card, skeletons, empty states) and use it from both web and extension — never two implementations of the same look. The old dark shell is **deleted**, not themed around: remove its tokens and styles as you migrate each screen, so only one visual language exists in the repo at any time. Light theme only; do not add a dark mode.
+
 ### 5.1 Tokens (put in `packages/ui/tokens.css` + Tailwind theme, shared by web + extension; mirror in Compose theme)
 ```
 --bg:            #F5F2EC   /* warm ivory */
@@ -127,34 +129,46 @@ Web, extension and Android (port of the same rules/tests in Kotlin, or shared te
 --shadow-1:      0 1px 2px rgba(22,24,29,.06), 0 8px 24px rgba(22,24,29,.06)
 --radius:        20px (cards) · 14px (inputs) · 999px (chips)
 ```
-**Aurora background:** two to three very soft radial gradients (emerald `#0E9F6E` at 10–14% and blue `#2F6FEB` at 8–12%) drifting slowly (60–90 s loop, CSS transform only), plus a 2–3% film grain. Must stay subtle behind text (contrast AA everywhere).
+**Aurora background:** two to three very soft radial gradients (emerald `#0E9F6E` at 10–14% and blue `#2F6FEB` at 8–12%) drifting slowly (60–90 s loop, CSS transform only), plus a 2–3% film grain. Must stay subtle behind text (contrast AA everywhere). Implementation: one `position: fixed; inset: 0; pointer-events: none` layer behind everything (`z: -1`), animated with `transform: translate3d` only (never background-position), frozen when `prefers-reduced-motion` is set.
 
-**Typography:** Titles **Instrument Serif** (display 64–96px landing, 40px page titles, tight leading 1.0–1.05, slight negative tracking). UI **Inter** (14–16px, 500 for labels). Tokens, hashes, payloads, metrics **JetBrains Mono** (13px). Large numerals for metrics in Instrument Serif. 12-column Swiss grid, generous whitespace, left-aligned, small uppercase eyebrow labels (Inter 11px, +0.08em tracking).
+**Typography:** Titles **Instrument Serif** (display `clamp(44px, 7vw, 96px)` landing, `clamp(30px, 4vw, 40px)` page titles, tight leading 1.0–1.05, slight negative tracking). UI **Inter** (14–16px, 500 for labels). Tokens, hashes, payloads, metrics **JetBrains Mono** (13px, `tabular-nums` so counters never shift layout). Large numerals for metrics in Instrument Serif. 12-column Swiss grid, generous whitespace, left-aligned, small uppercase eyebrow labels (Inter 11px, +0.08em tracking). Load fonts self-hosted via Fontsource with `font-display: swap` + `<link rel="preload">` for the two critical weights; no layout shift when they arrive (set `size-adjust` fallbacks).
 
-### 5.2 Main workspace `/app` — three zones left → right
-1. **Your side** (clear glass panel): input with **live highlight while typing** (debounced 150 ms rules, Nano pass ~600 ms) — each entity gets a soft emerald underline and a tiny mono type label (`PERSON`, `IBAN`, `HEALTH`). Task field, sample cases, image drop zone, privacy score ring.
+**Scales (same file):** spacing `4 · 8 · 12 · 16 · 24 · 32 · 48 · 64 · 96`; z-index `base 0 · sticky 20 · toast 60 · modal 80 · extension-pill 2147483646 (below only the toast)`; breakpoints `360 · 640 · 1024 · 1440`; touch targets ≥ 44px; focus ring `2px solid var(--local)` with 2px offset, visible on every interactive element. Map all tokens 1:1 into the Tailwind theme (`tailwind.preset.js`) so web and extension consume identical values; mirror the same names in the Compose theme.
+
+### 5.2 Shared components — design every state, not just the happy path
+Build in `packages/ui` and reuse everywhere: `Button` (primary/ghost/danger, loading spinner state), `Chip`, `TokenPill` (locked vs clickable, [TYPE_n] mono), `ScoreRing` (SVG, spring-animated value + number, never color-alone), `StatusBar` (online, Nano, protection, Remote Config, team — truncates with ellipsis, never wraps), `ReceiptCard`, `EmptyState`, `Skeleton` (shimmer, same size as the content it replaces), `Toast`, `Dialog` (focus trap, Esc, labelled). Icons only through one `Icon` wrapper that pins Lucide 1.5px stroke and 4px-grid sizes.
+Every zone below must have all six states designed and screenshotted: **empty** (first run, with one action), **loading** (skeleton, no spinner-in-void), **ready**, **working** (progress + cancel where possible), **error** (what happened + one recovery action, no raw stack traces), **offline/blocked** (queued chip, leak-blocked message with the exact reason). Copy in every state is a full sentence a non-technical judge understands.
+
+### 5.3 Main workspace `/app` — three zones left → right
+1. **Your side** (clear glass panel): input with **live highlight while typing** (debounced 150 ms rules, Nano pass ~600 ms) — each entity gets a soft emerald underline and a tiny mono type label (`PERSON`, `IBAN`, `HEALTH`). Implementation: highlight **overlay** technique — a backdrop `<div>` renders the highlighted text behind a transparent `<textarea>` with identical font/metrics/padding, scroll-synced; never `contentEditable` (caret/IME bugs). Task field, sample cases, image drop zone (drag-over state + file-type error state), privacy score ring.
 2. **Airlock chamber** (center, narrow, with two vertical glass doors): shows the sealed text and the vault count. This is where the animation happens.
-3. **AI side** (frosted glass panel): the sealed payload the cloud received ("What the AI saw"), then the reply, rehydrated.
-Below: **bento grid** of cards — Privacy score · Routing (Local / Cloud · sealed / Queued + reason + latency) · Receipt (hash, counts, PII sent = 0, Verify) · Try to break it · Protection level.
-Status bar: online/offline, Nano status, protection level, live Remote Config indicator, team name.
+3. **AI side** (frosted glass panel): the sealed payload the cloud received ("What the AI saw"), then the reply, rehydrated. Streaming replies render incrementally; already-received tokens stay stable (no re-layout while streaming).
+Below: **bento grid** of cards — Privacy score · Routing (Local / Cloud · sealed / Queued + reason + latency) · Receipt (hash, counts, PII sent = 0, Verify) · Try to break it · Protection level. Bento collapses 3 → 2 → 1 columns at 1024 / 640; cards keep equal height per row.
+Status bar: online/offline, Nano status, protection level, live Remote Config indicator, team name. Sticky, single line, `truncate` on narrow widths.
+Responsive: zones stack vertically below 1024px in reading order (Your side → chamber → AI side); below 640px the chamber becomes a horizontal strip between the two panels.
 
-### 5.3 Motion (framer-motion, spring physics: `stiffness 260–320, damping 26–30`; never linear easing for UI)
-Every animation explains a step. Nothing decorative.
-1. **Detect:** highlights fade/grow in under entities as you type (scale-x underline from left, 180 ms), type labels pop with a small spring.
-2. **Seal:** left door slides closed; each highlighted item "frosts" (blur 0 → 6px, then morphs into a token chip, staggered 40 ms), chips fly into the chamber.
-3. **Pass:** right door opens; only the sealed text travels across a thin blue line into the AI side. A mono counter "PII sent: 0" ticks.
-4. **Return:** the reply flows back; tokens **unfrost** into real values with a green shimmer (gradient sweep 600 ms) — only on the user's side.
-Respect `prefers-reduced-motion` (cross-fades only). 60 fps target: animate transform/opacity/filter only. Total send sequence ≤ 2.2 s plus model time; never block on animation.
+### 5.4 Motion (framer-motion; every animation explains a step, nothing decorative)
+**Motion tokens** (shared constants, same values on web + extension): `--spring-ui: stiffness 300, damping 28` · `--spring-pop: stiffness 500, damping 22` (labels, chips) · `--dur-instant 120ms · --dur-fast 180ms · --dur-med 320ms`; easing `cubic-bezier(0.2, 0.8, 0.2, 1)` for fades, springs for movement. Never linear easing for UI. Animate `transform`/`opacity` only (`filter: blur` only for the frost step, on ≤ 20 nodes at once — blur is expensive).
+1. **Detect:** highlights fade/grow in under entities as you type (scale-x underline from left, 180 ms), type labels pop with `--spring-pop`.
+2. **Seal:** left door slides closed; each highlighted item "frosts" (blur 0 → 6px, then morphs into a token chip, staggered 40 ms, max 12 staggered items then batch the rest), chips fly into the chamber (`layoutId` flight, not manual coordinates).
+3. **Pass:** right door opens; only the sealed text travels across a thin blue line into the AI side. A mono `tabular-nums` counter "PII sent: 0" — static text, no fake ticking.
+4. **Return:** the reply flows back; tokens **unfrost** into real values with a green shimmer (gradient sweep 600 ms, text stays readable throughout) — only on the user's side. With streaming replies, shimmer each chunk once as it settles; never re-animate settled text.
+Rules: `MotionConfig reducedMotion="user"` + a `useReducedMotion()` hook — under `prefers-reduced-motion` everything becomes 120 ms cross-fades, aurora and shimmer freeze. `AnimatePresence` for all enter/exit (no pop-in/out). Total send sequence ≤ 2.2 s plus model time; **never block on animation** (sequence is fire-and-forget against model promises). Verify with a DevTools Performance recording on the send flow: no long tasks > 50 ms from animation code, no dropped frames on the chamber step.
 
-### 5.4 Other screens
-- **Landing `/`:** tells the same 4-step story on scroll (sticky chamber illustration, one step per viewport, real UI components animating, not videos). Opens with the problem in one editorial line + a cited stat. Ends with **"Use any AI. Leak nothing."** and a single **Try Airlock** button. Logos row: "Works on top of ChatGPT · Claude · Gemini".
-- **`/team`:** team space, invite code, policy editor (custom terms chips, entity toggles, locale packs, tokens vs fake identities, score threshold) — live synced.
-- **`/audit`:** big serif KPIs (Protected items, PII sent = 0, Cloud calls avoided, Surfaces used), receipts table with hash + Verify.
-- **`/verify`:** paste payload → recompute SHA-256 → match/no match.
-- **Extension:** side panel uses the same tokens at 360px width; in-page shimmer and a small floating "Airlock on" pill near the chat input (emerald dot), never covering the site's UI.
+### 5.5 Other screens
+- **Landing `/`:** tells the same 4-step story on scroll (sticky chamber illustration, one step per viewport, real UI components animating, not videos — drive with `useScroll` + section `whileInView`, not scroll listeners). Opens with the problem in one editorial line + a cited stat. Ends with **"Use any AI. Leak nothing."** and a single **Try Airlock** button. Logos row: "Works on top of ChatGPT · Claude · Gemini". No horizontal scroll at any width; hero readable before fonts/JS finish (content in HTML, not client-only).
+- **`/team`:** team space, invite code (copy button with "Copied" feedback), policy editor (custom terms chips with add/remove, entity toggles, locale packs, tokens vs fake identities, score threshold slider with live value) — live synced. Saving states: dirty dot → saving spinner → "Saved ✓" / error with retry.
+- **`/audit`:** big serif KPIs (Protected items, PII sent = 0, Cloud calls avoided, Surfaces used), receipts table (hash truncated middle with copy + Verify link, empty state "No receipts yet — send your first sealed request").
+- **`/verify`:** paste payload → recompute SHA-256 → match/no match. Verdict is icon + words ("Hash matches — this is exactly what left the device"), never color alone.
+- **Extension:** side panel uses the same tokens, layout verified at **360px and 400px** widths with 0 horizontal overflow (assert in Playwright); in-page shimmer (readable text throughout, static highlight under reduced motion) and a small floating "Airlock on" pill docked to the chat input's bottom-right with 12px offset, `z-index` below the toast, dismissible per site, re-check position on resize. Never covers the site's send button.
 - **Android:** Compose Material 3 themed with the same tokens; share-sheet → sealed preview → send → rehydrated answer.
 
-Accessibility: AA contrast, focus rings (2px emerald), keyboard-complete, ARIA live region announcing each step. Responsive down to 375px (zones stack vertically: Your side → chamber → AI side).
+### 5.6 Accessibility (concrete, all verified in the browser)
+- Contrast AA everywhere including glass panels (test text over the aurora at its brightest frame), focus ring from §5.1 on all interactives, full keyboard operation (Tab order matches visual order, Enter/Space activate, Esc closes, arrow keys in toggles/sliders).
+- Landmarks (`header/main/nav/footer`, one `h1` per page), every input labelled (visible or `aria-label`), icon-only buttons named.
+- `aria-live="polite"` announcer speaks each pipeline step ("3 items sealed", "Sent to cloud, sealed", "Answer restored"); score changes and toasts announced; send-blocking errors use `role="alert"`.
+- Status never by color alone: every emerald/amber/blue state pairs with an icon + words ("PII sent: 0", "Queued (sealed)", "Basic protection").
+- Reduced motion (§5.4), 44px targets (§5.1), 200% zoom without overlap, touch + mouse + keyboard all first-class.
 
 ## 6. Priorities and time plan
 
@@ -179,7 +193,7 @@ If behind schedule: cut from COULD, then SHOULD. Never cut tests, leak safety or
 - **Effort routing:** main thread at medium effort for UI, wiring, docs. Delegate to **`airlock-high`** for router, Firebase wiring, extension site adapters, Remote Config/App Check. Delegate to **`airlock-hard`** for detection/masking/vault/rehydrate, leakCheck and all security-sensitive code, the Android Nano integration, and the **final review** before submission. Give subagents precise, self-contained tasks.
 - **Verify against official docs** before writing Firebase AI Logic code (hybrid web: https://firebase.google.com/docs/ai-logic/hybrid ; check current API names for `InferenceMode`, on-device params, multimodal on-device input, Android hybrid). Don't invent APIs.
 - **Tests (Vitest):** shared `fixtures/` corpus with ≥ 40 cases across all 6 locales (EN, FR text; mixed-language; tricky cases: names that are common words, IBAN with spaces, phone formats, possessives, repeated entities, partial mentions). Required suites: detection per locale, vault alias merging, rehydrate round-trip (incl. streaming chunks and fake identities), router decisions, receipt hash, Firestore rules (emulator: no raw text fields allowed, create-only receipts, team isolation), and the **leak test**: for every fixture, assert no original sensitive value and no detector hit appears in any outgoing payload. Add a Playwright e2e that loads `/app`, runs a sample case in Basic mode, intercepts network requests and asserts zero PII in every request body.
-- **Browser verification:** after each UI change, run the app and check it (Playwright screenshots for layout; my real Chrome for Nano — ask me in one line to click and report). Check console errors, App Check token, Firestore writes.
+- **Browser verification:** after each UI change, run the app and check it (Playwright screenshots for layout; my real Chrome for Nano — ask me in one line to click and report). Screenshot **every state from §5.2** you touched (empty/loading/ready/working/error/offline), at 1440px and 375px desktop widths plus 360px for the extension panel; assert 0 horizontal overflow and open the screenshot yourself before moving on. Check console errors, App Check token, Firestore writes.
 - **Git:** small, clean English commits (`feat(core): add IBAN validator for EU pack`). Commit after each working step. **Ask me before every push.** Never commit `.env`, tokens, `google-services.json`.
 - **Manual steps:** don't wait for me. Write them in `TODO_FOR_ME.md` (numbered, exact clicks, why it matters), tell me in one French line, continue with other work.
 - **Honesty:** never say "works" without proof. Mark anything unverified. Never fake metrics or screenshots.
@@ -193,7 +207,7 @@ If behind schedule: cut from COULD, then SHOULD. Never cut tests, leak safety or
 5. Firestore rules tests pass; receipts contain no text fields.
 6. App Check enforced and working on hosted demo; Remote Config change visible live.
 7. Extension: on ChatGPT and Gemini, a sample prompt is sealed before send and the reply is rehydrated in-page (screenshots saved).
-8. Lighthouse on landing: Performance ≥ 90, Accessibility ≥ 95. No layout break at 375px and 1440px.
+8. UI gates: Lighthouse on landing Performance ≥ 90, Accessibility ≥ 95. No layout break or horizontal overflow at 375px, 768px, 1440px (web) and 360px + 400px (extension panel). Keyboard-only run of mask → send → verify passes; `aria-live` announces each pipeline step; reduced-motion run shows cross-fades only. Contrast AA spot-checked over glass/aurora.
 9. Final review by `airlock-hard`: security, correctness, claims in README match reality.
 
 ## 9. Hackathon evidence (judges must be able to verify every claim)

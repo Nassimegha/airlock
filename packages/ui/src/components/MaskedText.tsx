@@ -1,6 +1,6 @@
-import type { Entity, EntityType } from '@airlock/core';
+import { STRUCTURED_TYPES, type Entity } from '@airlock/core';
 
-const LOCKED: EntityType[] = ['EMAIL', 'PHONE', 'IBAN', 'RIB', 'CIN'];
+const LOCKED = STRUCTURED_TYPES;
 
 /**
  * Shows exactly what leaves the device: masked spans as tokens, the rest as plain text.

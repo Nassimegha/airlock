@@ -1,4 +1,4 @@
-// Seeds the demo team "Atlas Legal Casablanca", its policy and 5 fake receipts in the local emulators.
+// Seeds the demo team "Meridian Legal Partners", its policy and 5 fake receipts in the local emulators.
 //   pnpm emulators        (terminal 1, needs Java 11+)
 //   pnpm seed             (terminal 2)
 // In production, the same data is created from the web app: /team -> "Load demo data" (signed-in user).

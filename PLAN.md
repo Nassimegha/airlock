@@ -15,20 +15,23 @@ Status as of 25 Nov 2026 (night). `[x]` done and verified, `[~]` done but not ve
 - [x] Remote Config live updates (`cloud_model`, `router_mode`, ...)
 
 ## Universal positioning (locale packs)
-- [ ] Country patterns moved into locale packs (`US`, `UK`, `EU`, `FR`, `MA`, `IN`), generic entity types
-- [ ] International samples (US clinic note, UK HR case, EU law-firm memo) and demo team "Meridian Legal Partners"
-- [ ] Team policy `locales[]` (rules + UI), copy in web/extension/README is country-neutral
+- [x] Country patterns moved into locale packs (`US`, `UK`, `EU`, `FR`, `MA`, `IN`), generic entity types
+- [x] International samples (US clinic note, UK HR case, EU law-firm memo) and demo team "Meridian Legal Partners"
+- [x] Team policy `locales[]` (rules + UI), copy in web/extension/README is country-neutral
+- [x] 105 core Vitest tests (all packs, validators, leak tests); `STRUCTURED_TYPES` shared by web/extension
 
 ## Web app (`apps/web`)
 - [x] Landing, workspace (`/app`), team policy (`/team`), audit dashboard (`/audit`), `/debug`
 - [x] Workspace wired to the real pipeline; verified in Playwright: mask → cloud → restore (Basic protection)
+- [x] Team policy locales picker (compiles; needs a signed-in look)
 - [~] Full protection with Gemini Nano: to verify in the user's Chrome (Playwright cannot run Nano)
 - [~] Sign-in, team policy save and receipts: to verify signed in (Google popup needs the user)
 - [ ] Deploy to https://airlock-hybrid-2a1e8.web.app (`pnpm deploy`)
 
 ## Chrome extension (`apps/extension`)
-- [ ] Side panel wired to the pipeline, context menu "Protect with Airlock"
-- [ ] Paste warning toast on chatgpt.com, gemini.google.com, claude.ai (local detection only)
+- [x] Side panel wired to the pipeline, context menu "Protect with Airlock" (renders + masks at 400px, 0 overflow)
+- [x] Paste warning toast on chatgpt.com, gemini.google.com, claude.ai (local detection only, Firebase-free bundle)
+- [x] Icons, README, 34 Vitest tests
 - [ ] Loaded unpacked in the user's Chrome and tested
 
 ## Android (`apps/android`, Task G)

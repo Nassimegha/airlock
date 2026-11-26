@@ -63,6 +63,7 @@ export function useAirlock() {
   const nanoAvailable = nano === 'available';
   const types: EntityType[] = policy.entityTypes?.length ? policy.entityTypes : settings.maskedEntityTypes;
   const customTerms = policy.customTerms ?? [];
+  const locales = policy.locales;
 
   const cloudGenerate = useMemo(
     () => makeCloudGenerate(() => settings.cloudModel, () => settings.featureGrounding),
@@ -97,6 +98,7 @@ export function useAirlock() {
         const a = await analyze(text, task, {
           customTerms,
           types,
+          locales,
           nanoGenerate: nanoAvailable ? nanoGenerate : undefined,
           nanoTimeoutMs: 45000,
         });
@@ -107,7 +109,7 @@ export function useAirlock() {
         if (id === runId.current) setMasking(false);
       }
     },
-    [customTerms, types, nanoAvailable]
+    [customTerms, types, locales, nanoAvailable]
   );
 
   const reset = useCallback(() => {

@@ -25,8 +25,8 @@ const CSS = `
 .card {
   position: absolute; top: 72px; right: 20px; box-sizing: border-box;
   width: 344px; max-width: calc(100vw - 32px); padding: 12px 14px 14px; overflow: hidden;
-  border: 1px solid #2c313a; border-radius: 14px; background: #16191e; color: #edeae3; color-scheme: dark;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(22, 24, 29, 0.1); border-radius: 14px; background: #fbf9f5; color: #16181d; color-scheme: light;
+  box-shadow: 0 1px 2px rgba(22, 24, 29, 0.06), 0 16px 40px rgba(22, 24, 29, 0.12);
   font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased; pointer-events: auto;
   animation: airlock-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -34,23 +34,23 @@ const CSS = `
 .head { display: flex; align-items: center; gap: 8px; }
 .logo { width: 18px; height: 18px; flex: none; }
 .brand { font-weight: 600; font-size: 12.5px; letter-spacing: -0.01em; }
-.tag { margin-left: auto; font-size: 11px; color: #8c93a0; }
-.msg { margin: 8px 0 12px; color: #d6d7d9; }
-.msg strong { color: #e8c547; font-weight: 600; }
+.tag { margin-left: auto; font-size: 11px; color: #8a8f98; }
+.msg { margin: 8px 0 12px; color: #4a4f59; }
+.msg strong { color: #b25e09; font-weight: 600; }
 .actions { display: flex; gap: 8px; }
 button {
   all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
   height: 30px; padding: 0 12px; border-radius: 10px; cursor: pointer;
   font: inherit; font-size: 12.5px; font-weight: 600; transition: background-color 0.15s, border-color 0.15s;
 }
-button:focus-visible { outline: 2px solid rgba(95, 196, 180, 0.7); outline-offset: 2px; }
-.primary { background: #edeae3; color: #121418; }
-.primary:hover { background: #ffffff; }
+button:focus-visible { outline: 2px solid #0e9f6e; outline-offset: 2px; }
+.primary { background: #16181d; color: #fbf9f5; }
+.primary:hover { background: #2a2e36; }
 .primary:disabled { opacity: 0.6; cursor: default; }
-.ghost { border: 1px solid #2c313a; color: #d6d7d9; }
-.ghost:hover { border-color: #3a404b; background: #1b1f25; }
+.ghost { border: 1px solid rgba(22, 24, 29, 0.15); color: #4a4f59; background: #fbf9f5; }
+.ghost:hover { border-color: rgba(22, 24, 29, 0.3); background: #f5f2ec; }
 .bar {
-  position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: #5fc4b4; opacity: 0.55;
+  position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: #0e9f6e; opacity: 0.7;
   transform-origin: left; animation: airlock-shrink var(--airlock-ms, 8000ms) linear forwards;
 }
 .card.paused .bar { animation-play-state: paused; }
@@ -80,10 +80,10 @@ function logo(): SVGSVGElement {
   svg.setAttribute('class', 'logo');
   svg.setAttribute('aria-hidden', 'true');
   const shapes: [number, number, number, number, number, string][] = [
-    [0, 0, 32, 32, 8, '#21252C'],
-    [7, 9, 7, 14, 2, '#5FC4B4'],
-    [18, 9, 7, 14, 2, '#9AA8FF'],
-    [14.5, 14.5, 3, 3, 1, '#E8C547'],
+    [0, 0, 32, 32, 8, '#16181D'],
+    [7, 9, 7, 14, 2, '#0E9F6E'],
+    [18, 9, 7, 14, 2, '#2F6FEB'],
+    [14.5, 14.5, 3, 3, 1, '#D98A0B'],
   ];
   for (const [x, y, width, height, rx, fill] of shapes) {
     const rect = document.createElementNS(ns, 'rect');
@@ -204,5 +204,12 @@ export function showToast(content: ToastContent, onOpen: (toast: ToastHandle) =>
 
   schedule(AUTO_HIDE_MS);
   current = handle;
+  return handle;
+}
+
+/** Plain notice card (send blocked, seal failed): a message plus Dismiss, no "Open Airlock". */
+export function showNotice(message: string, ms = 6000): ToastHandle {
+  const handle = showToast({ items: 'notice', kinds: 'notice' }, () => {});
+  handle.settle(message, ms, true);
   return handle;
 }

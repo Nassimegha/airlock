@@ -82,8 +82,8 @@ export function useAirlock() {
   const locales = policy.locales;
 
   const cloudGenerate = useMemo(
-    () => makeCloudGenerate(() => settings.cloudModel, () => settings.featureGrounding),
-    [settings.cloudModel, settings.featureGrounding]
+    () => makeCloudGenerate(() => settings.cloudModel, () => settings.featureGrounding, () => settings.killSwitchCloud),
+    [settings.cloudModel, settings.featureGrounding, settings.killSwitchCloud]
   );
 
   // `display` masks everything (so un-masked spans stay clickable); `masked` is what is sent.

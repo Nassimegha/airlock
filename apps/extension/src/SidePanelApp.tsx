@@ -1,7 +1,32 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, Check, ChevronDown, Copy, ExternalLink, Eye, FileText, Inbox, Loader2, RotateCcw, ScanLine, Send, X } from 'lucide-react';
-import { SAMPLE_CASES, countByType, type Entity } from '@airlock/core';
-import { Answer, MaskedText, ProtectionBadge, RouteBadge } from '@airlock/ui';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, Copy, ExternalLink, Eye, FileText, Inbox, RotateCcw, ScanLine, Send, X } from 'lucide-react';
+import {
+  DEFAULT_BLOCK_THRESHOLD,
+  detectRegex,
+  FakeMapper,
+  SAMPLE_CASES,
+  countByType,
+  scoreDetections,
+  type Detection,
+  type Entity,
+} from '@airlock/core';
+import {
+  Answer,
+  Button,
+  Chip,
+  EmptyState,
+  FOCUS_RING,
+  Icon,
+  MaskedText,
+  ProtectionBadge,
+  ReceiptCard,
+  RouteBadge,
+  ScoreRing,
+  Skeleton,
+  Toast,
+  ToastRegion,
+  type ToastTone,
+} from '@airlock/ui';
 import { useAirlockPanel, type ForceRoute } from './lib/useAirlockPanel';
 import { useNanoStatus, useOnline, useRemoteSettings } from './lib/usePanelEnvironment';
 import { useIncomingText } from './lib/useIncomingText';
@@ -11,6 +36,7 @@ import { WEB_APP_URL } from './lib/config';
 import type { PendingText } from './lib/messages';
 import { Logo } from './components/Logo';
 import { PayloadDetails } from './components/PayloadDetails';
+import { SiteToggles } from './components/SiteToggles';
 import { StatusFooter } from './components/StatusFooter';
 
 const ROUTE_CHOICES: { id: ForceRoute; label: string }[] = [
@@ -19,7 +45,17 @@ const ROUTE_CHOICES: { id: ForceRoute; label: string }[] = [
   { id: 'cloud', label: 'Cloud' },
 ];
 
-type Notice = { target: 'masked' | 'answer'; ok: boolean; text: string } | null;
+type PanelToast = { tone: ToastTone; title: string; body?: string } | null;
+
+/** Blanks registered fakes so resealing with stand-ins never counts as residual findings. */
+function blankFakes(sealed: string, fakes: readonly string[]): string {
+  let out = sealed;
+  for (const f of [...fakes].sort((a, b) => b.length - a.length)) {
+    if (f.trim().length < 2) continue;
+    out = out.split(f).join(' '.repeat(f.length));
+  }
+  return out;
+}
 
 export default function SidePanelApp() {
   const online = useOnline();
@@ -34,18 +70,40 @@ export default function SidePanelApp() {
   const [force, setForce] = useState<ForceRoute>('auto');
   const [showMasked, setShowMasked] = useState(false);
   const [showPayload, setShowPayload] = useState(false);
-  const [notice, setNotice] = useState<Notice>(null);
+  const [toast, setToast] = useState<PanelToast>(null);
   const taskRef = useRef<HTMLInputElement>(null);
-  const noticeTimer = useRef(0);
+  const toastTimer = useRef(0);
+  const fakeMapperRef = useRef<FakeMapper | null>(null);
+  const getMapper = (): FakeMapper => (fakeMapperRef.current ??= new FakeMapper());
 
-  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+
+  // Remote Config applies live: one toast per real value change, never on first paint
+  // (the settings object identity changes on mount while values stay the same).
+  const prevSettings = useRef('');
+  useEffect(() => {
+    const snapshot = JSON.stringify(settings);
+    if (!prevSettings.current) {
+      prevSettings.current = snapshot;
+      return;
+    }
+    if (prevSettings.current === snapshot) return;
+    prevSettings.current = snapshot;
+    window.clearTimeout(toastTimer.current);
+    setToast({
+      tone: 'info',
+      title: 'Settings updated live',
+      body: `Cloud model ${settings.cloudModel}. No reload needed.`,
+    });
+    toastTimer.current = window.setTimeout(() => setToast(null), 4000);
+  }, [settings]);
 
   const startOver = (nextText: string, nextTask: string) => {
     setText(nextText);
     setTask(nextTask);
     setShowMasked(false);
     setShowPayload(false);
-    setNotice(null);
+    setToast(null);
     engine.reset();
   };
 
@@ -56,19 +114,69 @@ export default function SidePanelApp() {
   });
 
   const stale = !!analysis && (analysis.text !== text || analysis.task !== task);
-  const canMask = text.trim().length > 0 && !engine.masking;
-  const canSend = !!masked && !stale && !engine.running && !engine.masking;
-  const visible = useMemo(() => new Set(engine.allow), [engine.allow]);
+  const fakeMode = engine.sealMode === 'fakes';
+  const onFakeModeChange = (v: boolean) => {
+    engine.reseal(v ? { mode: 'fakes', fakes: getMapper(), fakeLocale: 'INTL' } : { mode: 'tokens' });
+  };
+
+  // Privacy score: live detections while typing, residual detections in the sealed text.
+  const terms = engine.customTerms;
+  const liveDetections = useMemo<Detection[]>(() => {
+    try {
+      return [...detectRegex(text, { customTerms: terms }), ...detectRegex(task, { customTerms: terms })];
+    } catch {
+      return [];
+    }
+  }, [text, task, terms]);
+  const liveScore = useMemo(
+    () => scoreDetections(liveDetections, { blockThreshold: DEFAULT_BLOCK_THRESHOLD }),
+    [liveDetections]
+  );
+  const residual = useMemo<Detection[]>(() => {
+    if (!masked) return [];
+    let sealed = `${masked.task.maskedText}\n${masked.text.maskedText}`;
+    if (fakeMode) sealed = blankFakes(sealed, masked.fakes?.list() ?? []);
+    try {
+      return detectRegex(sealed, { customTerms: terms });
+    } catch {
+      return [];
+    }
+  }, [masked, fakeMode, terms]);
+  const payloadScore = useMemo(
+    () => scoreDetections(residual, { blockThreshold: DEFAULT_BLOCK_THRESHOLD }),
+    [residual]
+  );
+  const ringScore = masked && !stale ? payloadScore : liveScore;
+
   const entities: Entity[] = masked ? [...masked.text.entities, ...masked.task.entities] : [];
+  const foundLine =
+    masked && !stale
+      ? entities.length === 0
+        ? 'Found nothing sensitive in your text.'
+        : `Found ${entities.length} sensitive item${entities.length === 1 ? '' : 's'} in your text.`
+      : liveScore.atRisk.length === 0
+        ? 'Nothing sensitive found in your text yet.'
+        : `Found ${liveScore.atRisk.join(', ')} in your text.`;
+  const riskLine =
+    masked && !stale
+      ? payloadScore.atRisk.length === 0
+        ? 'Nothing is still at risk. The sealed message is clean.'
+        : `Still at risk: ${payloadScore.atRisk.join(', ')}.`
+      : 'Seal your text to see what would leave the device.';
+
+  const blockedByScore = !!masked && !stale && !engine.masking && payloadScore.blocked;
+  const canMask = text.trim().length > 0 && !engine.masking;
+  const canSend = !!masked && !stale && !engine.running && !engine.masking && !blockedByScore;
+
+  const visible = useMemo(() => new Set(engine.allow), [engine.allow]);
   const counts = Object.entries(countByType(entities)).sort((a, b) => b[1] - a[1]);
   const tokenCount = new Set(entities.map((e) => e.token)).size;
-  const terms = engine.customTerms;
   const termList = terms.slice(0, 4).join(', ') + (terms.length > 4 ? '…' : '');
 
-  const flash = (next: Notice) => {
-    window.clearTimeout(noticeTimer.current);
-    setNotice(next);
-    noticeTimer.current = window.setTimeout(() => setNotice(null), 3500);
+  const flash = (next: Exclude<PanelToast, null>, ms = 3500) => {
+    window.clearTimeout(toastTimer.current);
+    setToast(next);
+    toastTimer.current = window.setTimeout(() => setToast(null), ms);
   };
 
   const pickSample = (id: string) => {
@@ -86,16 +194,20 @@ export default function SidePanelApp() {
 
   const onCopyMasked = async () => {
     if (!masked) return;
-    const copy = maskedCopyText(masked, { customTerms: terms, allowValues: engine.allow });
+    const copy = maskedCopyText(masked, {
+      customTerms: terms,
+      allowValues: engine.allow,
+      ...(fakeMode && masked.fakes ? { fakes: masked.fakes } : {}),
+    });
     if (!copy.ok) {
-      flash({ target: 'masked', ok: false, text: 'Not copied: the leak check still found personal data.' });
+      flash({ tone: 'error', title: 'Not copied', body: 'The leak check still found personal data. Nothing was copied.' });
       return;
     }
     const ok = await copyText(copy.text);
     flash(
       ok
-        ? { target: 'masked', ok, text: 'Copied. Paste it in place of the original text.' }
-        : { target: 'masked', ok, text: 'Copy failed. Try again.' }
+        ? { tone: 'success', title: 'Masked text copied', body: 'Paste it in place of the original text.' }
+        : { tone: 'error', title: 'Copy failed', body: 'Try again.' }
     );
   };
 
@@ -103,19 +215,23 @@ export default function SidePanelApp() {
   const onCopyAnswer = async () => {
     if (!shownAnswer) return;
     const ok = await copyText(shownAnswer);
-    flash({ target: 'answer', ok, text: ok ? 'Answer copied.' : 'Copy failed. Try again.' });
+    flash(
+      ok
+        ? { tone: 'success', title: 'Answer copied' }
+        : { tone: 'error', title: 'Copy failed', body: 'Try again.' }
+    );
   };
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-20 border-b border-ink-800 bg-ink-950/95 backdrop-blur">
+    <div className="flex min-h-screen flex-col bg-paper text-inkwell">
+      <header className="sticky top-0 z-sticky border-b border-inkwell/10 bg-paper-elev/95 backdrop-blur">
         <div className="flex h-12 items-center gap-2 px-3">
           <Logo />
           <a
             href={WEB_APP_URL}
             target="_blank"
             rel="noreferrer"
-            className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-ink-400 transition hover:bg-ink-850 hover:text-ink-200"
+            className={`ml-auto inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs text-inkwell-soft transition duration-fast ease-airlock hover:bg-paper hover:text-inkwell ${FOCUS_RING}`}
             title="Team policy, privacy receipts and the audit dashboard"
           >
             Open the web app <ExternalLink className="h-3 w-3" aria-hidden />
@@ -125,19 +241,19 @@ export default function SidePanelApp() {
 
       <main className="flex flex-1 flex-col gap-3 px-3 py-3">
         {incoming && (
-          <div className="flex items-start gap-2.5 rounded-xl border border-seal/30 bg-seal-deep px-3 py-2.5 text-xs leading-5" role="status">
-            <Inbox className="mt-0.5 h-3.5 w-3.5 shrink-0 text-seal" aria-hidden />
-            <div className="min-w-0 flex-1 text-ink-200">
-              <span className="font-medium text-seal">
+          <div className="flex items-start gap-2.5 rounded-card border border-local/30 bg-local-soft px-3 py-2.5 text-xs leading-5" role="status">
+            <Icon icon={Inbox} size="sm" className="mt-0.5 shrink-0 text-local" />
+            <div className="min-w-0 flex-1 text-inkwell">
+              <span className="font-medium">
                 {incoming.via === 'paste' ? 'Pasted' : 'Selected'} on {incoming.source || 'a web page'}.
               </span>{' '}
               Mask it, then ask here or copy the masked version back to the chat.
-              {incoming.truncated && <span className="mt-1 block text-signal">Very long text: only the beginning was kept.</span>}
+              {incoming.truncated && <span className="mt-1 block font-medium text-warn">Very long text: only the beginning was kept.</span>}
             </div>
             <button
               type="button"
               onClick={() => setIncoming(null)}
-              className="-m-1 rounded-md p-1 text-ink-400 transition hover:text-ink-100"
+              className={`-m-1 shrink-0 rounded-md p-1 text-inkwell-faint transition duration-fast ease-airlock hover:text-inkwell ${FOCUS_RING}`}
               aria-label="Dismiss"
             >
               <X className="h-3.5 w-3.5" />
@@ -146,17 +262,22 @@ export default function SidePanelApp() {
         )}
 
         {/* 1. Input */}
-        <section className="panel flex flex-col p-3.5" aria-labelledby="input-title">
+        <section className="flex flex-col rounded-card border border-inkwell/10 bg-paper-elev p-4 shadow-card" aria-labelledby="input-title">
           <StepTitle n={1} id="input-title" title="Sensitive input" hint="Stays on this device" />
           <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Sample cases">
             {SAMPLE_CASES.map((s) => (
-              <button key={s.id} type="button" onClick={() => pickSample(s.id)} className="btn-ghost h-7 rounded-lg px-2.5 text-xs">
-                <FileText className="h-3.5 w-3.5 text-ink-400" aria-hidden />
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => pickSample(s.id)}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border border-inkwell/15 bg-paper px-2.5 text-xs font-medium text-inkwell transition duration-fast ease-airlock hover:border-inkwell/30 ${FOCUS_RING}`}
+              >
+                <Icon icon={FileText} size="xs" className="text-inkwell-faint" />
                 {s.label}
               </button>
             ))}
           </div>
-          <label htmlFor="input-text" className="label mt-3">
+          <label htmlFor="input-text" className="mt-3 text-[13px] font-medium text-inkwell-soft">
             Text
           </label>
           <textarea
@@ -164,10 +285,10 @@ export default function SidePanelApp() {
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder="Paste an email, a note, a contract clause… or pick a sample case above."
-            className="field mt-1.5 min-h-[150px] resize-y font-[inherit] leading-6"
+            className={`mt-1.5 min-h-[150px] w-full resize-y rounded-input border border-inkwell/15 bg-paper px-3 py-2 font-[inherit] text-sm leading-6 text-inkwell outline-none transition duration-fast ease-airlock placeholder:text-inkwell-faint focus:border-local ${FOCUS_RING}`}
             spellCheck={false}
           />
-          <label htmlFor="input-task" className="label mt-3">
+          <label htmlFor="input-task" className="mt-3 text-[13px] font-medium text-inkwell-soft">
             What should the AI do?
           </label>
           <input
@@ -177,11 +298,10 @@ export default function SidePanelApp() {
             onChange={(e) => setTask(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && canMask && onMask()}
             placeholder="Summarize in 3 bullet points"
-            className="field mt-1.5"
+            className={`mt-1.5 w-full rounded-input border border-inkwell/15 bg-paper px-3 py-2 text-sm text-inkwell outline-none transition duration-fast ease-airlock placeholder:text-inkwell-faint focus:border-local ${FOCUS_RING}`}
           />
           <div className="mt-3 flex items-center gap-2">
-            <button type="button" onClick={onMask} disabled={!canMask} className="btn-primary flex-1">
-              {engine.masking ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <ScanLine className="h-4 w-4" aria-hidden />}
+            <Button onClick={onMask} disabled={!canMask} loading={engine.masking} icon={!engine.masking ? <Icon icon={ScanLine} size="sm" /> : undefined} className="flex-1">
               {engine.masking
                 ? engine.nanoAvailable
                   ? 'Gemini Nano is reading…'
@@ -189,105 +309,153 @@ export default function SidePanelApp() {
                 : analysis && !stale
                   ? 'Mask again'
                   : 'Mask on device'}
-            </button>
+            </Button>
             {(text || analysis) && (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
                 onClick={() => {
                   setIncoming(null);
                   startOver('', '');
                 }}
-                className="btn-ghost w-10 px-0"
-                aria-label="Clear"
                 title="Clear"
               >
-                <RotateCcw className="h-4 w-4" />
-              </button>
+                <Icon icon={RotateCcw} size="sm" /> Clear
+              </Button>
             )}
           </div>
-          <p className="mt-2 text-xs leading-5 text-ink-500">
+          <p className="mt-2 text-xs leading-5 text-inkwell-faint">
             {terms.length ? `Team terms (default policy): ${termList}${/[.…]$/.test(termList) ? '' : '.'} ` : ''}
             Your team&apos;s own policy applies in the web app.
           </p>
         </section>
 
         {/* 2. Masking view */}
-        <section className="panel flex flex-col p-3.5" aria-labelledby="mask-title" aria-busy={engine.masking}>
+        <section className="flex flex-col rounded-card border border-inkwell/10 bg-paper-elev p-4 shadow-card" aria-labelledby="mask-title" aria-busy={engine.masking}>
           <div className="flex items-start gap-3">
-            <StepTitle n={2} id="mask-title" title="What leaves the device" hint="Click a token if it is not sensitive" />
+            <StepTitle n={2} id="mask-title" title="What leaves the device" hint="Select a token if it is not sensitive" />
             {analysis && (
               <span className="ml-auto shrink-0">
                 <ProtectionBadge level={analysis.protectionLevel} compact />
               </span>
             )}
           </div>
+
+          <div className="mt-3 inline-flex rounded-input border border-inkwell/15 bg-paper p-0.5" role="radiogroup" aria-label="Seal mode">
+            {(
+              [
+                { id: false, label: 'Tokens' },
+                { id: true, label: 'Fakes' },
+              ] as const
+            ).map((c) => (
+              <button
+                key={c.label}
+                type="button"
+                role="radio"
+                aria-checked={fakeMode === c.id}
+                onClick={() => onFakeModeChange(c.id)}
+                title={
+                  c.id
+                    ? 'Seal with realistic stand-ins. Originals stay on this device.'
+                    : 'Seal with opaque tokens such as PERSON 1.'
+                }
+                className={`min-h-touch flex-1 rounded-[10px] px-2.5 text-xs font-medium transition duration-fast ease-airlock ${FOCUS_RING} ${
+                  fakeMode === c.id ? 'bg-inkwell text-paper' : 'text-inkwell-soft hover:text-inkwell'
+                }`}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-3 flex items-center gap-3 rounded-input border border-inkwell/10 bg-paper p-3">
+            <ScoreRing score={ringScore.score} size={72} />
+            <div className="min-w-0 flex-1 text-xs leading-relaxed text-inkwell-soft">
+              <p>{foundLine}</p>
+              <p className="mt-1">{riskLine}</p>
+            </div>
+          </div>
+
           {engine.masking ? (
-            <MaskingSkeleton />
+            <div className="mt-3 space-y-2" aria-label="Sealing on this device">
+              <Skeleton className="h-3 w-[92%]" label="Sealing on this device" />
+              <Skeleton className="h-3 w-[78%]" label="Sealing on this device" />
+              <Skeleton className="h-3 w-[85%]" label="Sealing on this device" />
+            </div>
           ) : masked ? (
-            <div className={`mt-3 flex flex-col transition ${stale ? 'opacity-50' : ''}`}>
+            <div className={`mt-3 flex flex-col transition duration-fast ease-airlock ${stale ? 'opacity-50' : ''}`}>
               {stale && (
-                <p className="mb-3 rounded-lg border border-signal/30 bg-signal-deep px-3 py-2 text-xs text-signal">
+                <p className="mb-3 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-xs text-inkwell">
                   The text changed. Mask again before sending or copying.
                 </p>
               )}
               {analysis?.protectionLevel === 'basic' && (
-                <p className="mb-3 rounded-lg border border-ink-700 bg-ink-850 px-3 py-2 text-xs leading-5 text-ink-300">
+                <p className="mb-3 rounded-lg border border-inkwell/10 bg-paper px-3 py-2 text-xs leading-5 text-inkwell-soft">
                   Basic protection: rules found IDs, phones, emails, cards, bank numbers and known names.
                   {analysis.nanoError ? ' Gemini Nano failed on this text.' : ' Gemini Nano is not available here.'} Check names before
                   sending.
                 </p>
               )}
               {display && display.task.originalText.trim() && (
-                <div className="mb-3 rounded-xl border border-ink-800 bg-ink-950 px-3 py-2">
-                  <div className="text-[11px] uppercase tracking-wider text-ink-500">Task</div>
-                  <MaskedText text={display.task.originalText} entities={display.task.entities} visible={visible} onToggle={(e) => engine.toggleAllow(e.text)} />
+                <div className="mb-3 rounded-input border border-inkwell/10 bg-paper px-3 py-2">
+                  <div className="eyebrow text-inkwell-faint">Task</div>
+                  <MaskedText text={display.task.originalText} entities={display.task.entities} visible={visible} onToggle={(e) => engine.toggleAllow(e.text)} sealMode={engine.sealMode} />
                 </div>
               )}
-              <div className="max-h-[42vh] overflow-y-auto rounded-xl border border-ink-800 bg-ink-950 px-3 py-2">
+              <div className="max-h-[42vh] overflow-y-auto rounded-input border border-inkwell/10 bg-paper px-3 py-2">
                 {display && (
-                  <MaskedText text={display.text.originalText} entities={display.text.entities} visible={visible} onToggle={(e) => engine.toggleAllow(e.text)} />
+                  <MaskedText text={display.text.originalText} entities={display.text.entities} visible={visible} onToggle={(e) => engine.toggleAllow(e.text)} sealMode={engine.sealMode} />
                 )}
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
-                <span className="mr-1 text-ink-400">
-                  {entities.length} item{entities.length === 1 ? '' : 's'} masked as {tokenCount} token{tokenCount === 1 ? '' : 's'}
+                <span className="mr-1 text-inkwell-soft">
+                  {entities.length} item{entities.length === 1 ? '' : 's'} masked
+                  {fakeMode ? ' as realistic stand-ins' : ` as ${tokenCount} token${tokenCount === 1 ? '' : 's'}`}
                 </span>
                 {counts.map(([type, n]) => (
-                  <span key={type} className="rounded-md border border-ink-700 px-1.5 py-0.5 font-mono text-[11px] text-ink-300">
-                    {type} {n}
-                  </span>
+                  <Chip key={type} tone="neutral">
+                    <span className="font-mono text-[11px]">
+                      {type} {n}
+                    </span>
+                  </Chip>
                 ))}
                 {analysis?.nanoMs !== undefined && analysis.protectionLevel === 'full' && (
-                  <span className="ml-auto text-ink-500">Nano {analysis.nanoMs} ms</span>
+                  <span className="ml-auto font-mono text-[11px] text-inkwell-faint">Nano {analysis.nanoMs} ms</span>
                 )}
               </div>
-              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-ink-800 pt-3">
-                <button type="button" onClick={onCopyMasked} disabled={stale} className="btn-ghost h-8 px-3 text-xs">
-                  {notice?.target === 'masked' && notice.ok ? <Check className="h-3.5 w-3.5 text-seal" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
-                  Copy masked text
-                </button>
-                <span className="min-w-0 flex-1 text-xs text-ink-500" role="status">
-                  {notice?.target === 'masked' ? (
-                    <span className={notice.ok ? 'text-seal' : 'text-alert'}>{notice.text}</span>
-                  ) : (
-                    'For ChatGPT, Claude or any other AI.'
-                  )}
-                </span>
+              {blockedByScore && (
+                <p role="alert" className="mt-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-inkwell">
+                  Sending is blocked: the sealed message scores {payloadScore.score} out of 100, below the threshold of{' '}
+                  {DEFAULT_BLOCK_THRESHOLD}. Seal every item again before sending.
+                </p>
+              )}
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-inkwell/10 pt-3">
+                <Button variant="ghost" onClick={onCopyMasked} disabled={stale}>
+                  <Icon icon={Copy} size="sm" /> Copy masked text
+                </Button>
+                <span className="min-w-0 flex-1 text-xs text-inkwell-faint">For ChatGPT, Claude or any other AI.</span>
               </div>
             </div>
           ) : (
-            <EmptyState>
-              Masked text appears here. Names, IDs, phone numbers, emails, bank details, health data and amounts become tokens like{' '}
-              <span className="token">PERSON_1</span>.
-            </EmptyState>
+            <div className="mt-3">
+              <EmptyState
+                icon={ScanLine}
+                title="Nothing sealed yet"
+                body="Write on your side, then press Mask on device. Names, IDs, phone numbers, emails, bank details, health data and amounts become tokens like PERSON 1."
+                action={
+                  <Button variant="ghost" onClick={() => SAMPLE_CASES[0] && pickSample(SAMPLE_CASES[0].id)}>
+                    Try a sample case
+                  </Button>
+                }
+              />
+            </div>
           )}
         </section>
 
         {/* 3. Answer */}
-        <section className="panel flex flex-col p-3.5" aria-labelledby="result-title" aria-live="polite">
+        <section className="flex flex-col rounded-card border border-inkwell/10 bg-paper-elev p-4 shadow-card" aria-labelledby="result-title" aria-live="polite">
           <StepTitle n={3} id="result-title" title="Answer" hint="Restored on this device" />
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl border border-ink-700 bg-ink-950 p-0.5" role="radiogroup" aria-label="Where to run">
+            <div className="inline-flex rounded-input border border-inkwell/15 bg-paper p-0.5" role="radiogroup" aria-label="Where to run">
               {ROUTE_CHOICES.map((c) => (
                 <button
                   key={c.id}
@@ -297,68 +465,70 @@ export default function SidePanelApp() {
                   onClick={() => setForce(c.id)}
                   disabled={c.id === 'local' && !engine.nanoAvailable}
                   title={c.id === 'local' && !engine.nanoAvailable ? 'Gemini Nano is not available on this device' : undefined}
-                  className={`rounded-[10px] px-2.5 py-1 text-xs transition disabled:opacity-40 ${
-                    force === c.id ? 'bg-ink-700 text-ink-100' : 'text-ink-400 hover:text-ink-200'
+                  className={`rounded-[10px] px-2.5 py-1 text-xs font-medium transition duration-fast ease-airlock disabled:opacity-40 ${FOCUS_RING} ${
+                    force === c.id ? 'bg-inkwell text-paper' : 'text-inkwell-soft hover:text-inkwell'
                   }`}
                 >
                   {c.label}
                 </button>
               ))}
             </div>
-            <button type="button" onClick={() => engine.send(force)} disabled={!canSend} className="btn-primary ml-auto">
-              {engine.running ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Send className="h-4 w-4" aria-hidden />}
+            <Button onClick={() => engine.send(force)} disabled={!canSend} loading={engine.running} icon={!engine.running ? <Icon icon={Send} size="sm" /> : undefined} className="ml-auto">
               {engine.running ? 'Working…' : 'Send'}
-            </button>
+            </Button>
           </div>
 
           {output ? (
             <div className="mt-3 flex flex-col">
               <div className="flex flex-wrap items-center gap-2">
                 <RouteBadge route={output.decision.route} fallback={output.decision.fallback} />
-                <span className="truncate font-mono text-[11px] text-ink-500">{output.decision.model}</span>
-                <span className="ml-auto font-mono text-xs tabular-nums text-ink-400">{output.latencyMs} ms</span>
+                <span className="truncate font-mono text-[11px] text-inkwell-faint">{output.decision.model}</span>
+                <span className="ml-auto font-mono text-xs tabular-nums text-inkwell-soft">{output.latencyMs} ms</span>
               </div>
-              <p className="mt-2 text-[13px] leading-5 text-ink-300">{output.decision.reason}</p>
+              <p className="mt-2 text-[13px] leading-5 text-inkwell-soft">{output.decision.reason}</p>
 
               {output.error && output.decision.route !== 'outbox' && (
-                <p className="mt-3 rounded-lg border border-alert/40 bg-alert-dim px-3 py-2 text-[13px] text-alert [overflow-wrap:anywhere]">
+                <p role="alert" className="mt-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-inkwell [overflow-wrap:anywhere]">
                   {output.error === 'leak-check-failed'
                     ? 'Blocked: the leak check found personal data in the payload. Nothing was sent.'
                     : output.error}
                 </p>
               )}
               {output.outboxItem && (
-                <p className="mt-3 rounded-lg border border-signal/30 bg-signal-deep px-3 py-2 text-[13px] text-signal">
+                <p className="mt-3 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-[13px] text-inkwell">
                   Queued in the outbox (masked only). It will be sent and restored when you are back online, if this panel stays open.
                 </p>
               )}
 
               {output.answer && (
                 <>
-                  <div className="mt-3 max-h-[55vh] overflow-y-auto rounded-xl border border-ink-800 bg-ink-950 px-3 py-2.5 text-[14px] leading-6 text-ink-200 [overflow-wrap:anywhere]">
+                  <div className="mt-3 max-h-[55vh] overflow-y-auto rounded-input border border-inkwell/10 bg-paper px-3 py-2.5 text-[14px] leading-6 text-inkwell [overflow-wrap:anywhere]">
                     {showMasked && output.maskedAnswer ? <Answer text={output.maskedAnswer} tokens /> : <Answer text={output.answer} />}
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <button type="button" onClick={onCopyAnswer} className="btn-ghost h-8 px-3 text-xs">
-                      {notice?.target === 'answer' && notice.ok ? <Check className="h-3.5 w-3.5 text-seal" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
-                      Copy answer
-                    </button>
-                    {notice?.target === 'answer' && (
-                      <span className={`text-xs ${notice.ok ? 'text-seal' : 'text-alert'}`} role="status">
-                        {notice.text}
-                      </span>
-                    )}
+                    <Button variant="ghost" onClick={onCopyAnswer}>
+                      <Icon icon={Copy} size="sm" /> Copy answer
+                    </Button>
                     {output.maskedAnswer && (
                       <button
                         type="button"
                         onClick={() => setShowMasked((v) => !v)}
-                        className="ml-auto text-xs text-ink-400 underline-offset-2 hover:text-ink-200 hover:underline"
+                        className={`ml-auto text-xs text-inkwell-soft underline-offset-2 hover:text-inkwell hover:underline ${FOCUS_RING}`}
                       >
                         {showMasked ? 'Show restored answer' : 'Show what the cloud answered'}
                       </button>
                     )}
                   </div>
                 </>
+              )}
+
+              {output.receipt && (
+                <div className="mt-3">
+                  <ReceiptCard
+                    receipt={{ ...output.receipt, id: 'panel', createdAt: Date.now() }}
+                    verifyHref={`${WEB_APP_URL}/verify`}
+                  />
+                </div>
               )}
 
               {output.cloud?.searchEntryPointHtml && (
@@ -373,7 +543,7 @@ export default function SidePanelApp() {
                 <ul className="mt-2 space-y-1 text-xs">
                   {output.cloud.sources.slice(0, 5).map((s) => (
                     <li key={s.uri}>
-                      <a href={s.uri} target="_blank" rel="noreferrer" className="break-all text-sky underline-offset-2 hover:underline">
+                      <a href={s.uri} target="_blank" rel="noreferrer" className={`break-all text-cloud underline-offset-2 hover:underline ${FOCUS_RING}`}>
                         {s.title || s.uri}
                       </a>
                     </li>
@@ -381,47 +551,90 @@ export default function SidePanelApp() {
                 </ul>
               )}
 
-              <div className="mt-3 border-t border-ink-800 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setShowPayload((v) => !v)}
-                  aria-expanded={showPayload}
-                  aria-controls="payload-details"
-                  className="btn-ghost h-8 px-3 text-xs"
-                >
-                  <Eye className="h-3.5 w-3.5" aria-hidden /> What Google saw
-                  <ChevronDown className={`h-3.5 w-3.5 text-ink-400 transition ${showPayload ? 'rotate-180' : ''}`} aria-hidden />
-                </button>
+              <div className="mt-3 border-t border-inkwell/10 pt-3">
+                <Button variant="ghost" onClick={() => setShowPayload((v) => !v)} aria-expanded={showPayload} aria-controls="payload-details">
+                  <Icon icon={Eye} size="sm" /> What Google saw
+                  <ChevronDown className={`h-3.5 w-3.5 text-inkwell-faint transition duration-fast ease-airlock ${showPayload ? 'rotate-180' : ''}`} aria-hidden />
+                </Button>
                 {showPayload && <PayloadDetails id="payload-details" output={output} />}
               </div>
             </div>
           ) : (
-            <EmptyState>
+            <div className="mt-3">
               {masked && !stale ? (
-                <>
-                  Ready. Press <span className="text-ink-200">Send</span>: the router picks on-device or cloud and tells you why.
-                </>
+                <EmptyState
+                  icon={Send}
+                  title="Ready to send"
+                  body="Press Send above: the router picks on-device or cloud and tells you why."
+                />
               ) : (
-                <>
-                  Mask first <ArrowRight className="inline h-3.5 w-3.5" aria-hidden /> then send. Simple tasks stay on-device; heavy ones go
-                  to the cloud, masked.
-                </>
+                <EmptyState
+                  icon={ScanLine}
+                  title="No answer yet"
+                  body="Mask first, then send. Simple tasks stay on-device; heavy ones go to the cloud, masked."
+                  action={
+                    <Button variant="ghost" onClick={onMask} disabled={!canMask}>
+                      Mask on device
+                    </Button>
+                  }
+                />
               )}
-            </EmptyState>
+            </div>
           )}
+        </section>
 
+        {/* 4. Outbox */}
+        <section className="flex flex-col rounded-card border border-inkwell/10 bg-paper-elev p-4 shadow-card" aria-labelledby="outbox-title">
+          <div className="flex items-center gap-2">
+            <Icon icon={Inbox} size="sm" className="text-inkwell-soft" />
+            <h2 id="outbox-title" className="text-sm font-semibold text-inkwell">
+              Outbox
+            </h2>
+            {engine.queued.length > 0 && (
+              <span className="ml-auto">
+                <Chip tone="warn">{engine.queued.length} queued</Chip>
+              </span>
+            )}
+          </div>
+          {engine.queued.length === 0 ? (
+            <p className="mt-2 text-xs leading-relaxed text-inkwell-soft">
+              Nothing waiting. When you are offline, sealed requests queue here and send automatically once you are back online and
+              this panel is open.
+            </p>
+          ) : (
+            <ul className="mt-3 space-y-2">
+              {engine.queued.map((item) => {
+                const items = Object.values(item.entityCounts).reduce((a, b) => a + b, 0);
+                return (
+                  <li key={item.id} className="rounded-input border border-inkwell/10 bg-paper px-3 py-2 text-xs text-inkwell-soft">
+                    <span className="font-medium text-inkwell">
+                      {items} item{items === 1 ? '' : 's'} sealed
+                    </span>{' '}
+                    · <span className="font-mono text-[11px]">{item.cloudModel}</span> · queued{' '}
+                    {new Date(item.createdAt).toLocaleTimeString()}
+                    <span className="mt-0.5 block text-[11px] text-inkwell-faint">
+                      {online ? 'Sending as soon as the panel flushes the queue.' : 'Waiting for a connection.'}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           {engine.flushed.length > 0 && (
-            <div className="mt-3 space-y-2 border-t border-ink-800 pt-3">
-              <div className="text-xs font-medium text-ink-300">Sent from the outbox</div>
+            <div className="mt-3 space-y-2 border-t border-inkwell/10 pt-3">
+              <div className="text-xs font-medium text-inkwell">Sent from the outbox</div>
               {engine.flushed.slice(0, 3).map((f) => (
-                <div key={f.id} className="rounded-xl border border-ink-800 bg-ink-950 px-3 py-2 text-[13px] text-ink-200">
+                <div key={f.id} className="rounded-input border border-inkwell/10 bg-paper px-3 py-2 text-[13px] text-inkwell">
                   <p className="line-clamp-4 whitespace-pre-wrap [overflow-wrap:anywhere]">{f.answer}</p>
-                  {!f.restored && <p className="mt-1 text-xs text-ink-500">Tokens kept: this answer was queued in an earlier session.</p>}
+                  {!f.restored && <p className="mt-1 text-xs text-inkwell-faint">Tokens kept: this answer was queued in an earlier session.</p>}
                 </div>
               ))}
             </div>
           )}
         </section>
+
+        {/* 5. Per-site protection */}
+        <SiteToggles />
       </main>
 
       <StatusFooter
@@ -433,6 +646,12 @@ export default function SidePanelApp() {
         cloudAvoided={engine.stats.cloudAvoided}
         queued={engine.queued.length}
       />
+
+      {toast && (
+        <ToastRegion>
+          <Toast tone={toast.tone} title={toast.title} body={toast.body} onDismiss={() => setToast(null)} />
+        </ToastRegion>
+      )}
     </div>
   );
 }
@@ -440,34 +659,13 @@ export default function SidePanelApp() {
 function StepTitle({ n, id, title, hint }: { n: number; id: string; title: string; hint: string }) {
   return (
     <div className="flex items-baseline gap-2.5">
-      <span className="font-mono text-xs text-ink-500">0{n}</span>
+      <span className="font-mono text-xs text-inkwell-faint">0{n}</span>
       <div>
-        <h2 id={id} className="font-semibold text-ink-100">
+        <h2 id={id} className="font-semibold text-inkwell">
           {title}
         </h2>
-        <p className="text-xs text-ink-500">{hint}</p>
+        <p className="text-xs text-inkwell-faint">{hint}</p>
       </div>
-    </div>
-  );
-}
-
-function MaskingSkeleton() {
-  return (
-    <div className="relative mt-3 overflow-hidden rounded-xl border border-ink-800 bg-ink-950 p-4" aria-hidden>
-      <div className="space-y-3">
-        {[92, 78, 85, 60, 88].map((w, i) => (
-          <div key={i} className="h-3 rounded bg-ink-800" style={{ width: `${w}%` }} />
-        ))}
-      </div>
-      <div className="pointer-events-none absolute inset-y-0 left-0 w-1/3 animate-scan bg-gradient-to-r from-transparent via-seal/10 to-transparent" />
-    </div>
-  );
-}
-
-function EmptyState({ children }: { children: ReactNode }) {
-  return (
-    <div className="mt-3 flex flex-col items-center justify-center rounded-xl border border-dashed border-ink-700 px-5 py-7 text-center">
-      <p className="max-w-xs text-[13px] leading-5 text-ink-400">{children}</p>
     </div>
   );
 }

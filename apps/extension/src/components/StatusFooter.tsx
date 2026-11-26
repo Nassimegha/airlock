@@ -1,16 +1,8 @@
 import { useState } from 'react';
-import { Download, Inbox, Wifi, WifiOff } from 'lucide-react';
-import { ProtectionBadge } from '@airlock/ui';
+import { Download, Inbox } from 'lucide-react';
+import { FOCUS_RING, Icon, StatusBar } from '@airlock/ui';
 import { downloadNano, type RemoteSettings } from '@airlock/core/firebase';
 import type { NanoState } from '../lib/usePanelEnvironment';
-
-const NANO_LABEL: Record<NanoState, string> = {
-  checking: 'Gemini Nano: checking…',
-  available: 'Gemini Nano: ready',
-  downloadable: 'Gemini Nano: not downloaded',
-  downloading: 'Gemini Nano: downloading…',
-  unavailable: 'Gemini Nano: not on this device',
-};
 
 /** Online state, Gemini Nano, protection level and counters, pinned to the bottom of the panel. */
 export function StatusFooter({
@@ -45,51 +37,51 @@ export function StatusFooter({
   };
 
   return (
-    <footer className="sticky bottom-0 z-20 border-t border-ink-800 bg-ink-950/95 backdrop-blur">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 text-[11.5px] text-ink-400">
-        <span className="inline-flex items-center gap-1.5" role="status">
-          {online ? <Wifi className="h-3.5 w-3.5 text-seal" aria-hidden /> : <WifiOff className="h-3.5 w-3.5 text-signal" aria-hidden />}
-          {online ? 'Online' : 'Offline'}
-        </span>
-        <span
-          className="inline-flex items-center gap-1.5"
-          title={`Remote Config: ${settings.cloudModel} · router ${settings.routerMode}`}
-        >
-          <span className={`h-1.5 w-1.5 rounded-full ${nano === 'available' ? 'bg-seal' : 'bg-ink-500'}`} aria-hidden />
-          {progress !== null ? `Downloading Gemini Nano… ${progress}%` : NANO_LABEL[nano]}
-          {nano === 'downloadable' && progress === null && (
-            <button
-              type="button"
-              onClick={startDownload}
-              className="inline-flex items-center gap-1 text-ink-200 underline-offset-2 hover:underline"
-            >
-              <Download className="h-3 w-3" aria-hidden /> Download
-            </button>
-          )}
-        </span>
-        <span className="ml-auto">
-          <ProtectionBadge level={nano === 'available' ? 'full' : 'basic'} compact />
-        </span>
-        <span className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-t border-ink-800/70 pt-1.5">
-          <Counter label="PII masked" value={piiMasked} />
-          <Counter label="PII sent" value={0} tone="seal" />
-          <Counter label="Cloud calls avoided" value={cloudAvoided} />
-          {queued > 0 && (
-            <span className="ml-auto inline-flex items-center gap-1 text-signal">
-              <Inbox className="h-3.5 w-3.5" aria-hidden /> {queued} queued
-            </span>
-          )}
-        </span>
+    <footer className="sticky bottom-0 z-sticky">
+      {nano === 'downloadable' && progress === null && (
+        <div className="flex items-center gap-2 border-t border-inkwell/10 bg-paper-elev px-4 py-2 text-xs text-inkwell-soft">
+          <span className="min-w-0 flex-1 truncate">Gemini Nano is not downloaded. Rules still mask the common cases.</span>
+          <button
+            type="button"
+            onClick={startDownload}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 font-medium text-inkwell underline-offset-2 hover:underline ${FOCUS_RING}`}
+          >
+            <Icon icon={Download} size="xs" /> Download
+          </button>
+        </div>
+      )}
+      {progress !== null && (
+        <div className="border-t border-inkwell/10 bg-paper-elev px-4 py-2 text-xs text-inkwell-soft" role="status">
+          Downloading Gemini Nano… {progress}%
+        </div>
+      )}
+      <div title={`Remote Config: ${settings.cloudModel} · router ${settings.routerMode}`}>
+        <StatusBar
+          online={online}
+          nano={nano === 'available' ? 'ready' : nano === 'checking' ? 'checking' : 'missing'}
+          protection={nano === 'available' ? 'full' : 'basic'}
+          configLive={online}
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-inkwell/10 bg-paper-elev px-4 py-2 text-[11.5px] text-inkwell-soft">
+        <Counter label="PII masked" value={piiMasked} />
+        <Counter label="PII sent" value={0} safe />
+        <Counter label="Cloud calls avoided" value={cloudAvoided} />
+        {queued > 0 && (
+          <span className="ml-auto inline-flex items-center gap-1 font-medium text-warn">
+            <Icon icon={Inbox} size="xs" /> {queued} queued
+          </span>
+        )}
       </div>
     </footer>
   );
 }
 
-function Counter({ label, value, tone }: { label: string; value: number; tone?: 'seal' }) {
+function Counter({ label, value, safe }: { label: string; value: number; safe?: boolean }) {
   return (
     <span>
       {label}{' '}
-      <span className={`font-mono font-semibold tabular-nums ${tone === 'seal' ? 'text-seal' : 'text-ink-100'}`}>{value}</span>
+      <span className={`font-mono font-semibold tabular-nums ${safe ? 'text-local' : 'text-inkwell'}`}>{value}</span>
     </span>
   );
 }

@@ -28,7 +28,7 @@ import {
 } from 'firebase/ai';
 import { NANO_RESPONSE_SCHEMA, type GenerateFn } from './nanoMask';
 import type { CloudResult } from './pipeline';
-import type { EntityType } from './types';
+import type { EntityType, SealMode } from './types';
 import { DEFAULT_MASKED_TYPES, normalizeEntityTypes } from './types';
 
 export type AIInstance = ReturnType<typeof getAI>;
@@ -99,6 +99,10 @@ export interface RemoteSettings {
   maskedEntityTypes: EntityType[];
   featureOutbox: boolean;
   featureGrounding: boolean;
+  /** Emergency switch: when true, no cloud call is made at all. */
+  killSwitchCloud: boolean;
+  /** Default sealing style for teams whose policy does not set one. */
+  fakeIdentityDefault: SealMode;
 }
 
 export const REMOTE_DEFAULTS = {
@@ -107,6 +111,8 @@ export const REMOTE_DEFAULTS = {
   masked_entity_types: DEFAULT_MASKED_TYPES.join(','),
   feature_outbox: true,
   feature_grounding: true,
+  kill_switch_cloud: false,
+  fake_identity_default: 'tokens',
 };
 
 export let remoteConfig: RemoteConfig | undefined;
@@ -125,12 +131,15 @@ export function readRemoteSettings(): RemoteSettings {
     remoteConfig ? getValue(remoteConfig, k).asString() : String(REMOTE_DEFAULTS[k]);
   const bool = (k: keyof typeof REMOTE_DEFAULTS) =>
     remoteConfig ? getValue(remoteConfig, k).asBoolean() : Boolean(REMOTE_DEFAULTS[k]);
+  const fakeDefault = str('fake_identity_default');
   return {
     cloudModel: str('cloud_model') || REMOTE_DEFAULTS.cloud_model,
     routerMode: str('router_mode') || 'auto',
     maskedEntityTypes: normalizeEntityTypes(str('masked_entity_types').split(',')),
     featureOutbox: bool('feature_outbox'),
     featureGrounding: bool('feature_grounding'),
+    killSwitchCloud: bool('kill_switch_cloud'),
+    fakeIdentityDefault: fakeDefault === 'fakes' ? 'fakes' : 'tokens',
   };
 }
 
@@ -222,13 +231,23 @@ export const localGenerate: GenerateFn = async (prompt) => {
 
 const cloudModels = new Map<string, GenerativeModel>();
 
+/** Shown when the cloud kill switch refuses a request. Carries no request content. */
+export const CLOUD_KILL_SWITCH_MESSAGE =
+  'Cloud AI is paused by remote config. Nothing was sent; try again later or use the on-device route.';
+
 /**
  * ONLY_IN_CLOUD model. MUST only be called with a masked payload that passed leakCheck
  * (pipeline.run() guarantees this). Uses Google Search grounding when asked; if the model
- * refuses grounding, retries once without it.
+ * refuses grounding, retries once without it. Refuses immediately when the
+ * kill switch is on, before any network call.
  */
-export function makeCloudGenerate(getModelName: () => string, allowGrounding: () => boolean = () => true) {
+export function makeCloudGenerate(
+  getModelName: () => string,
+  allowGrounding: () => boolean = () => true,
+  isCloudKilled: () => boolean = () => false
+) {
   return async (maskedPayload: string, opts: { grounding: boolean }): Promise<CloudResult> => {
+    if (isCloudKilled()) throw new Error(CLOUD_KILL_SWITCH_MESSAGE);
     const modelName = getModelName() || REMOTE_DEFAULTS.cloud_model;
     const grounding = opts.grounding && allowGrounding();
     const key = `${modelName}|${grounding}`;
@@ -253,7 +272,7 @@ export function makeCloudGenerate(getModelName: () => string, allowGrounding: ()
           .filter((s) => s.uri),
       };
     } catch (err) {
-      if (grounding) return makeCloudGenerate(getModelName, () => false)(maskedPayload, { grounding: false });
+      if (grounding) return makeCloudGenerate(getModelName, () => false, isCloudKilled)(maskedPayload, { grounding: false });
       throw err;
     }
   };

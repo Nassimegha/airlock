@@ -164,9 +164,19 @@ export interface TeamPolicy {
   entityTypes: EntityType[];
   /** Enabled locale packs. Missing means every pack (the safest default); [] means the international core only. */
   locales?: LocaleId[];
+  /**
+   * Privacy score below which a send is blocked. Missing means the default
+   * block threshold (see DEFAULT_BLOCK_THRESHOLD in guard/privacyScore).
+   */
+  scoreThreshold?: number;
+  /** How sealed text carries entities. Missing means 'tokens' (the default). */
+  maskingMode?: SealMode;
   updatedAt: number | string | unknown;
   updatedBy: string;
 }
+
+/** Default masking mode for teams whose policy does not set one. */
+export const DEFAULT_MASKING_MODE: SealMode = 'tokens';
 
 export interface Team {
   id: string;

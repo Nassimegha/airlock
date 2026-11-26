@@ -5,6 +5,7 @@ import {
   MENU_ID,
   PENDING_KEY,
   isOpenWithTextMessage,
+  isSetBadgeMessage,
   makePending,
   type OpenWithTextResponse,
   type PendingVia,
@@ -79,7 +80,19 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 // "Open Airlock" on the paste toast (content script). Only messages from this extension's own
 // content scripts, running in a tab, are accepted.
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (sender.id !== chrome.runtime.id || !sender.tab || !isOpenWithTextMessage(message)) return false;
+  if (sender.id !== chrome.runtime.id || !sender.tab) return false;
+  if (isSetBadgeMessage(message)) {
+    // Per-site on/off badge, scoped to the sending tab. Carries no page content.
+    const tabId = sender.tab.id;
+    if (tabId !== undefined) {
+      chrome.action.setBadgeBackgroundColor({ color: '#E8C547', tabId }).catch(() => {});
+      chrome.action.setBadgeTextColor({ color: '#121418', tabId }).catch(() => {});
+      chrome.action.setBadgeText({ text: message.text, tabId }).catch(() => {});
+    }
+    sendResponse({ ok: true });
+    return false;
+  }
+  if (!isOpenWithTextMessage(message)) return false;
   const opened = openPanel(sender.tab);
   const reply = (r: OpenWithTextResponse) => sendResponse(r);
   handOff(message.text, sender.url ?? sender.tab.url, 'paste', opened)

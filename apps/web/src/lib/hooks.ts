@@ -2,7 +2,14 @@
 import { useEffect, useState } from 'react';
 import { getNanoStatus, watchRemoteSettings, readRemoteSettings, type NanoStatus, type RemoteSettings } from '@airlock/core/firebase';
 import { ensureUserTeam, watchPolicy, watchReceipts } from '@airlock/core/firestore';
-import { DEFAULT_CUSTOM_TERMS, DEFAULT_MASKED_TYPES, type PrivacyReceipt, type TeamPolicy } from '@airlock/core';
+import {
+  DEFAULT_BLOCK_THRESHOLD,
+  DEFAULT_CUSTOM_TERMS,
+  DEFAULT_MASKED_TYPES,
+  DEFAULT_MASKING_MODE,
+  type PrivacyReceipt,
+  type TeamPolicy,
+} from '@airlock/core';
 import type { User } from '@airlock/core/auth';
 
 export function useOnline(): boolean {
@@ -58,6 +65,8 @@ export const DEFAULT_POLICY: Omit<TeamPolicy, 'id'> = {
   name: 'Default policy',
   customTerms: DEFAULT_CUSTOM_TERMS,
   entityTypes: DEFAULT_MASKED_TYPES,
+  scoreThreshold: DEFAULT_BLOCK_THRESHOLD,
+  maskingMode: DEFAULT_MASKING_MODE,
   updatedAt: null,
   updatedBy: '',
 };

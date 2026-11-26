@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- Mock chat page for the Airlock extension e2e proof (headless). It mimics the ChatGPT
+     DOM the adapter targets (contenteditable #prompt-textarea, send button with
+     data-testid, assistant replies under [data-message-author-role="assistant"]) and a
+     fake site backend: sending records the payload in window.__sent, then streams an
+     assistant reply that echoes the sealed tokens back chunk by chunk. With ?nobox=1 the
+     composer is omitted, so the "Copy sealed text" fallback can be proven instead. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mock Chat - Airlock e2e</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; font: 14px/1.5 system-ui, sans-serif; background: #f5f2ec; color: #16181d; }
+      main { max-width: 640px; margin: 0 auto; padding: 16px 12px 120px; }
+      h1 { font-size: 18px; margin: 0 0 4px; }
+      .hint { color: #4a4f59; font-size: 12.5px; margin: 0 0 12px; }
+      #conversation { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+      .bubble { padding: 10px 12px; border-radius: 14px; max-width: 100%; overflow-wrap: anywhere; }
+      .bubble[data-message-author-role="user"] { background: #dce7fd; align-self: flex-end; }
+      .bubble[data-message-author-role="assistant"] { background: #fff; border: 1px solid rgba(22,24,29,0.08); align-self: flex-start; }
+      form { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: #fbf9f5; border-top: 1px solid rgba(22,24,29,0.08); }
+      .composer { max-width: 640px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
+      #prompt-textarea { flex: 1; min-height: 24px; max-height: 120px; overflow-y: auto; padding: 10px 12px; border: 1px solid rgba(22,24,29,0.16); border-radius: 14px; background: #fff; }
+      #prompt-textarea:empty::before { content: "Message the mock AI…"; color: #8a8f98; }
+      #prompt-textarea:focus { outline: 2px solid #0e9f6e; outline-offset: 2px; }
+      button[data-testid="send-button"] { flex: none; width: 44px; height: 44px; border-radius: 999px; border: none; background: #16181d; color: #fff; font-size: 18px; cursor: pointer; }
+      #sent-log { margin-top: 16px; border: 1px dashed rgba(22,24,29,0.2); border-radius: 12px; padding: 10px 12px; font-size: 12.5px; }
+      #sent-log h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #4a4f59; margin: 0 0 6px; }
+      #sent-log ol { margin: 0; padding-left: 20px; }
+      #sent-log code { font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Mock Chat</h1>
+      <p class="hint">Local harness mimicking the chat DOM. The box below shows exactly what the site sent.</p>
+      <div id="conversation" aria-live="polite"></div>
+      <div id="sent-log">
+        <h2>What the site sent</h2>
+        <ol id="sent-items"></ol>
+      </div>
+    </main>
+    <form id="composer-form">
+      <div class="composer">
+        <div id="prompt-textarea" contenteditable="true" role="textbox" aria-label="Message the mock AI" aria-multiline="true"></div>
+        <button type="submit" data-testid="send-button" aria-label="Send prompt">↑</button>
+      </div>
+    </form>
+    <script src="/mock-chat.js"></script>
+  </body>
+</html>

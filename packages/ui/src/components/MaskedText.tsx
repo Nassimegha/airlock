@@ -1,33 +1,40 @@
-import { STRUCTURED_TYPES, type Entity } from '@airlock/core';
+import { STRUCTURED_TYPES, type Entity, type SealMode } from '@airlock/core';
+import { FOCUS_RING } from '../a11y';
+import { TokenPill } from './TokenPill';
 
 const LOCKED = STRUCTURED_TYPES;
 
 /**
- * Shows exactly what leaves the device: masked spans as tokens, the rest as plain text.
- * Clicking a token reveals it (the user says "this is not sensitive"); identifiers stay locked.
+ * Shows exactly what leaves the device: sealed spans as pills, the rest as plain text.
+ * Selecting a pill reveals it (the user says "this is not sensitive"); structured
+ * identifiers stay locked. In fake mode sealed spans show their stand-in text.
  */
 export function MaskedText({
   text,
   entities,
   visible,
   onToggle,
+  sealMode = 'tokens',
 }: {
   text: string;
   entities: Entity[];
   visible: Set<string>;
   onToggle?: (e: Entity) => void;
+  sealMode?: SealMode;
 }) {
   const parts: JSX.Element[] = [];
   let cursor = 0;
-  entities.forEach((e, i) => {
+  const sorted = [...entities].sort((a, b) => a.start - b.start);
+  sorted.forEach((e, i) => {
+    if (e.start < cursor) return;
     if (e.start > cursor) parts.push(<span key={`t${i}`}>{text.slice(cursor, e.start)}</span>);
     const shown = visible.has(e.text.toLowerCase().trim());
     const locked = LOCKED.includes(e.type);
     const label = locked
-      ? `${e.type}: always masked`
+      ? `${e.type}: always sealed`
       : shown
-        ? 'Visible to the cloud. Click to mask it again.'
-        : `${e.type}: click if this is not sensitive`;
+        ? 'Visible to the cloud. Select to seal it again.'
+        : `${e.type}: sealed. Select if this is not sensitive`;
     parts.push(
       shown ? (
         <button
@@ -35,26 +42,45 @@ export function MaskedText({
           type="button"
           onClick={() => onToggle?.(e)}
           title={label}
-          className="rounded px-0.5 underline decoration-dashed decoration-alert/70 underline-offset-4 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-seal"
+          className={`rounded px-0.5 underline decoration-warn decoration-dashed underline-offset-4 transition duration-fast ease-airlock hover:bg-warn-soft ${FOCUS_RING}`}
         >
           {e.text}
         </button>
+      ) : sealMode === 'fakes' && e.fake ? (
+        locked || !onToggle ? (
+          <span
+            key={`e${i}`}
+            title={`${e.type}: always sealed`}
+            aria-label={`${e.fake} (${e.type}), always masked`}
+            className="mono-tabular inline-flex cursor-default items-center gap-1 rounded-md border border-local/30 bg-local-soft px-1.5 py-0.5 font-semibold text-inkwell"
+          >
+            {e.fake}
+          </span>
+        ) : (
+          <button
+            key={`e${i}`}
+            type="button"
+            onClick={() => onToggle(e)}
+            title={`${e.type}: sealed as a stand-in. Select if this is not sensitive.`}
+            aria-label={`${e.fake} (${e.type}), sealed. Activate to reveal it.`}
+            className={`mono-tabular inline-flex items-center gap-1 rounded-md border border-cloud/30 bg-cloud-soft px-1.5 py-0.5 font-semibold text-inkwell transition duration-fast ease-airlock hover:border-cloud ${FOCUS_RING}`}
+          >
+            {e.fake}
+          </button>
+        )
       ) : (
-        <button
+        <TokenPill
           key={`e${i}`}
-          type="button"
-          disabled={locked || !onToggle}
-          onClick={() => onToggle?.(e)}
+          token={e.token}
+          type={e.type}
+          locked={locked}
+          onToggle={locked || !onToggle ? undefined : () => onToggle(e)}
           title={label}
-          aria-label={`${e.token} (${e.type})`}
-          className="token mx-px align-baseline transition enabled:hover:border-signal disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-seal"
-        >
-          {e.token.replace(/^\[|\]$/g, '')}
-        </button>
+        />
       )
     );
     cursor = e.end;
   });
   if (cursor < text.length) parts.push(<span key="end">{text.slice(cursor)}</span>);
-  return <div className="whitespace-pre-wrap break-words text-[14.5px] leading-7 text-ink-200">{parts}</div>;
+  return <div className="whitespace-pre-wrap break-words text-[14px] leading-7 text-inkwell">{parts}</div>;
 }

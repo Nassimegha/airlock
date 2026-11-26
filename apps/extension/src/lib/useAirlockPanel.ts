@@ -12,18 +12,32 @@ import {
   TokenVault,
   DEFAULT_CUSTOM_TERMS,
   type Analysis,
+  type FakeLocale,
+  type FakeMapper,
   type MaskedView,
   type OutboxItem,
   type RunOutput,
+  type SealMode,
 } from '@airlock/core';
 import { localGenerate, makeCloudGenerate, nanoGenerate, type RemoteSettings } from '@airlock/core/firebase';
 
 export type ForceRoute = 'auto' | 'local' | 'cloud';
 
+/** How entities are sealed: opaque tokens (default) or realistic fake identities. Local only. */
+export interface SealChoice {
+  mode: SealMode;
+  /** Mapper that creates and remembers fakes. The component owns it in a ref. */
+  fakes?: FakeMapper;
+  fakeLocale?: FakeLocale | (string & {}) | null;
+}
+
 const customTerms = DEFAULT_CUSTOM_TERMS;
 const outbox = new IdbOutboxStore();
-/** Vaults of queued requests, kept in memory so answers can be restored when the outbox flushes. */
-const outboxVaults = new Map<string, TokenVault>();
+/**
+ * Vaults (and fake mappers) of queued requests, kept in memory so answers can be
+ * restored when the outbox flushes. Never persisted: originals stay in React memory.
+ */
+const outboxVaults = new Map<string, { vault: TokenVault; fakes?: FakeMapper }>();
 
 export interface FlushedAnswer {
   id: string;
@@ -57,6 +71,7 @@ export function useAirlockPanel({
 }) {
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [allow, setAllow] = useState<string[]>([]);
+  const [seal, setSeal] = useState<SealChoice>({ mode: 'tokens' });
   const [masking, setMasking] = useState(false);
   const [running, setRunning] = useState(false);
   const [output, setOutput] = useState<RunOutput | null>(null);
@@ -67,18 +82,20 @@ export function useAirlockPanel({
   const types = settings.maskedEntityTypes;
 
   const cloudGenerate = useMemo(
-    () => makeCloudGenerate(() => settings.cloudModel, () => settings.featureGrounding),
-    [settings.cloudModel, settings.featureGrounding]
+    () => makeCloudGenerate(() => settings.cloudModel, () => settings.featureGrounding, () => settings.killSwitchCloud),
+    [settings.cloudModel, settings.featureGrounding, settings.killSwitchCloud]
   );
 
   // `display` masks everything (so un-masked spans stay clickable); `masked` is what can leave the device.
-  // Both share one vault, so a value keeps the same token in the view and in the payload.
+  // Both share one vault (and one fake mapper), so a value keeps the same token or fake
+  // in the view and in the payload.
   const views = useMemo(() => {
     if (!analysis) return null;
     const vault = new TokenVault();
-    const display = maskAnalysis(analysis, [], vault);
-    return { display, masked: maskAnalysis(analysis, allow, vault) };
-  }, [analysis, allow]);
+    const maskOpts = { sealMode: seal.mode, fakes: seal.fakes, fakeLocale: seal.fakeLocale };
+    const display = maskAnalysis(analysis, [], vault, maskOpts);
+    return { display, masked: maskAnalysis(analysis, allow, vault, maskOpts) };
+  }, [analysis, allow, seal]);
   const masked: MaskedView | null = views?.masked ?? null;
 
   useEffect(() => {
@@ -105,6 +122,9 @@ export function useAirlockPanel({
           types,
           nanoGenerate: nanoAvailable ? nanoGenerate : undefined,
           nanoTimeoutMs: 45000,
+          sealMode: seal.mode,
+          fakes: seal.fakes,
+          fakeLocale: seal.fakeLocale,
         });
         if (id !== runId.current) return;
         setAllow([]);
@@ -113,8 +133,14 @@ export function useAirlockPanel({
         if (id === runId.current) setMasking(false);
       }
     },
-    [types, nanoAvailable]
+    [types, nanoAvailable, seal]
   );
+
+  /** Switches tokens/fakes on the current analysis without re-running detection. */
+  const reseal = useCallback((choice: SealChoice) => {
+    setSeal(choice);
+    setOutput(null);
+  }, []);
 
   const reset = useCallback(() => {
     runId.current++;
@@ -147,6 +173,8 @@ export function useAirlockPanel({
             surface: 'extension',
             allowValues: allow,
             forceRoute: force === 'auto' ? undefined : force,
+            sealMode: seal.mode,
+            fakes: seal.mode === 'fakes' ? (masked.fakes ?? seal.fakes) : undefined,
           },
           { localGenerate: nanoAvailable ? localGenerate : undefined, cloudGenerate }
         );
@@ -160,14 +188,17 @@ export function useAirlockPanel({
         }
         if (out.outboxItem) {
           await outbox.put(out.outboxItem);
-          outboxVaults.set(out.outboxItem.id, masked.vault);
+          outboxVaults.set(out.outboxItem.id, {
+            vault: masked.vault,
+            ...(masked.fakes ? { fakes: masked.fakes } : {}),
+          });
           refreshQueue();
         }
       } finally {
         setRunning(false);
       }
     },
-    [analysis, masked, online, nanoAvailable, settings, allow, cloudGenerate, refreshQueue]
+    [analysis, masked, online, nanoAvailable, settings, allow, seal, cloudGenerate, refreshQueue]
   );
 
   // Back online: send queued masked requests and restore the answers with the in-memory vaults.
@@ -183,9 +214,13 @@ export function useAirlockPanel({
         const answers: FlushedAnswer[] = [];
         for (const r of results) {
           if (!r.result) continue;
-          const vault = outboxVaults.get(r.item.id);
+          const stored = outboxVaults.get(r.item.id);
           outboxVaults.delete(r.item.id);
-          answers.push({ id: r.item.id, answer: vault ? rehydrate(r.result.text, vault) : r.result.text, restored: !!vault });
+          answers.push({
+            id: r.item.id,
+            answer: stored ? rehydrate(r.result.text, stored.vault, stored.fakes) : r.result.text,
+            restored: !!stored,
+          });
         }
         if (answers.length) setFlushed((f) => [...answers, ...f]);
       } finally {
@@ -200,6 +235,8 @@ export function useAirlockPanel({
     masked,
     display: views?.display ?? null,
     allow,
+    sealMode: seal.mode,
+    reseal,
     masking,
     running,
     output,

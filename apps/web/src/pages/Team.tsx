@@ -1,18 +1,22 @@
 import { useEffect, useState, type KeyboardEvent } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
 import {
+  DEFAULT_BLOCK_THRESHOLD,
   DEFAULT_LOCALES,
   DEFAULT_MASKED_TYPES,
+  DEFAULT_MASKING_MODE,
   INTERNATIONAL_CORE,
   LOCALE_PACKS,
   STRUCTURED_TYPES,
   type EntityType,
   type LocaleId,
+  type SealMode,
 } from '@airlock/core';
 import { savePolicy } from '@airlock/core/firestore';
 import { Button, Chip, FOCUS_RING, Icon } from '@airlock/ui';
 import { useSession } from '../lib/session';
 import SignInGate from '../components/SignInGate';
+import { InvitesSection, JoinTeamSection, TeamSwitcherSection } from './TeamSpaces';
 
 const TYPE_INFO: Record<string, string> = {
   PERSON: 'People’s names',
@@ -33,7 +37,13 @@ const TYPE_INFO: Record<string, string> = {
 };
 const ALWAYS_ON = STRUCTURED_TYPES;
 
-type PolicyDraft = { customTerms: string[]; entityTypes: EntityType[]; locales?: LocaleId[] };
+type PolicyDraft = {
+  customTerms: string[];
+  entityTypes: EntityType[];
+  locales?: LocaleId[];
+  scoreThreshold?: number;
+  maskingMode?: SealMode;
+};
 
 export default function Team() {
   return (
@@ -47,6 +57,16 @@ function PolicyContainer() {
   const { policy, policyLive, teamId, user } = useSession();
   return (
     <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 sm:px-6">
+      <div className="min-w-0">
+        <p className="eyebrow text-inkwell-faint">Team space</p>
+        <h1 className="font-display mt-1 text-display-page">Teams, invites and policy</h1>
+        <p className="mt-2 text-sm leading-loose text-inkwell-soft">
+          Invite members with a code, join other teams, and decide what everyone always masks.
+        </p>
+      </div>
+      <TeamSwitcherSection />
+      <InvitesSection />
+      <JoinTeamSection />
       <PolicyEditor
         policy={policy}
         live={policyLive}
@@ -56,6 +76,8 @@ function PolicyContainer() {
             customTerms: draft.customTerms,
             entityTypes: [...new Set([...draft.entityTypes, ...ALWAYS_ON])],
             locales: draft.locales,
+            scoreThreshold: draft.scoreThreshold,
+            maskingMode: draft.maskingMode,
           });
         }}
       />
@@ -63,18 +85,26 @@ function PolicyContainer() {
   );
 }
 
-function PolicyEditor({
+export function PolicyEditor({
   policy,
   live,
   onSave,
 }: {
   policy: PolicyDraft;
   live: boolean;
-  onSave: (draft: { customTerms: string[]; entityTypes: EntityType[]; locales: LocaleId[] }) => Promise<void>;
+  onSave: (draft: {
+    customTerms: string[];
+    entityTypes: EntityType[];
+    locales: LocaleId[];
+    scoreThreshold: number;
+    maskingMode: SealMode;
+  }) => Promise<void>;
 }) {
   const [terms, setTerms] = useState<string[]>(policy.customTerms);
   const [types, setTypes] = useState<EntityType[]>(policy.entityTypes);
   const [locales, setLocales] = useState<LocaleId[]>(policy.locales ?? DEFAULT_LOCALES);
+  const [threshold, setThreshold] = useState(policy.scoreThreshold ?? DEFAULT_BLOCK_THRESHOLD);
+  const [maskingMode, setMaskingMode] = useState<SealMode>(policy.maskingMode ?? DEFAULT_MASKING_MODE);
   const [draft, setDraft] = useState('');
   const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [error, setError] = useState('');
@@ -84,12 +114,16 @@ function PolicyEditor({
     setTerms(policy.customTerms);
     setTypes(policy.entityTypes);
     setLocales(policy.locales ?? DEFAULT_LOCALES);
+    setThreshold(policy.scoreThreshold ?? DEFAULT_BLOCK_THRESHOLD);
+    setMaskingMode(policy.maskingMode ?? DEFAULT_MASKING_MODE);
   }, [policy]);
 
   const dirty =
     JSON.stringify(terms) !== JSON.stringify(policy.customTerms) ||
     JSON.stringify([...types].sort()) !== JSON.stringify([...policy.entityTypes].sort()) ||
-    JSON.stringify([...locales].sort()) !== JSON.stringify([...(policy.locales ?? DEFAULT_LOCALES)].sort());
+    JSON.stringify([...locales].sort()) !== JSON.stringify([...(policy.locales ?? DEFAULT_LOCALES)].sort()) ||
+    threshold !== (policy.scoreThreshold ?? DEFAULT_BLOCK_THRESHOLD) ||
+    maskingMode !== (policy.maskingMode ?? DEFAULT_MASKING_MODE);
 
   const addTerm = () => {
     const t = draft.trim();
@@ -112,7 +146,13 @@ function PolicyEditor({
     setState('saving');
     setError('');
     try {
-      await onSave({ customTerms: terms, entityTypes: [...types], locales: [...locales] });
+      await onSave({
+        customTerms: terms,
+        entityTypes: [...types],
+        locales: [...locales],
+        scoreThreshold: threshold,
+        maskingMode,
+      });
       setState('saved');
       window.setTimeout(() => setState((s) => (s === 'saved' ? 'idle' : s)), 1800);
     } catch (err) {
@@ -123,10 +163,10 @@ function PolicyEditor({
 
   return (
     <>
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="mt-8 flex flex-wrap items-end gap-3">
         <div className="min-w-0">
           <p className="eyebrow text-inkwell-faint">Team policy</p>
-          <h1 className="font-display mt-1 text-display-page">What your team always masks</h1>
+          <h2 className="font-display mt-1 text-2xl">What your team always masks</h2>
           <p className="mt-2 text-sm leading-loose text-inkwell-soft">
             Applies to the web app and the extension.{' '}
             {live ? (
@@ -273,6 +313,98 @@ function PolicyEditor({
         <p className="mt-2 text-xs text-inkwell-faint">
           The leak check always scans every format, even from a disabled pack: disabling only affects detection.
         </p>
+      </section>
+
+      <section className="mt-4 rounded-card border border-inkwell/10 bg-paper-elev p-5 shadow-card" aria-labelledby="sealing-title">
+        <h2 id="sealing-title" className="text-base font-semibold text-inkwell">
+          Sealing style
+        </h2>
+        <p className="mt-1 text-sm text-inkwell-soft">
+          How sealed text carries entities on every device. Originals never leave the device either way.
+        </p>
+        <div className="mt-4 grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Sealing style">
+          <label
+            className={`flex min-h-touch cursor-pointer items-start gap-3 rounded-xl border px-3 py-2.5 transition duration-fast ease-airlock hover:border-inkwell/25 ${
+              maskingMode === 'tokens' ? 'border-local/40 bg-local-soft/50' : 'border-inkwell/10 bg-paper'
+            }`}
+          >
+            <input
+              type="radio"
+              name="masking-mode"
+              value="tokens"
+              checked={maskingMode === 'tokens'}
+              onChange={() => setMaskingMode('tokens')}
+              className="peer sr-only"
+            />
+            <span
+              className={`mt-1 h-4 w-4 shrink-0 rounded-full border-2 transition duration-fast ease-airlock peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-local ${
+                maskingMode === 'tokens' ? 'border-local bg-local' : 'border-inkwell/30 bg-transparent'
+              }`}
+              aria-hidden
+            />
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-inkwell">Opaque tokens</span>
+              <span className="block text-xs text-inkwell-soft">
+                Clear placeholders like <span className="mono-tabular">[PERSON_1]</span>. Transparent and explicit.
+              </span>
+            </span>
+          </label>
+          <label
+            className={`flex min-h-touch cursor-pointer items-start gap-3 rounded-xl border px-3 py-2.5 transition duration-fast ease-airlock hover:border-inkwell/25 ${
+              maskingMode === 'fakes' ? 'border-local/40 bg-local-soft/50' : 'border-inkwell/10 bg-paper'
+            }`}
+          >
+            <input
+              type="radio"
+              name="masking-mode"
+              value="fakes"
+              checked={maskingMode === 'fakes'}
+              onChange={() => setMaskingMode('fakes')}
+              className="peer sr-only"
+            />
+            <span
+              className={`mt-1 h-4 w-4 shrink-0 rounded-full border-2 transition duration-fast ease-airlock peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-local ${
+                maskingMode === 'fakes' ? 'border-local bg-local' : 'border-inkwell/30 bg-transparent'
+              }`}
+              aria-hidden
+            />
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-inkwell">Realistic stand-ins</span>
+              <span className="block text-xs text-inkwell-soft">
+                Consistent fake names and numbers that read naturally. Mapped back when the answer returns.
+              </span>
+            </span>
+          </label>
+        </div>
+      </section>
+
+      <section className="mt-4 rounded-card border border-inkwell/10 bg-paper-elev p-5 shadow-card" aria-labelledby="threshold-title">
+        <h2 id="threshold-title" className="text-base font-semibold text-inkwell">
+          Score threshold
+        </h2>
+        <p className="mt-1 text-sm text-inkwell-soft">
+          Sends scoring below this are blocked before anything leaves the device. Higher is stricter.
+        </p>
+        <div className="mt-4 flex items-center gap-4">
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={threshold}
+            onChange={(e) => setThreshold(Number(e.target.value))}
+            aria-label="Score threshold"
+            aria-valuetext={`Sends scoring below ${threshold} are blocked`}
+            className={`h-2 flex-1 cursor-pointer appearance-none rounded-full bg-inkwell/15 accent-local ${FOCUS_RING}`}
+          />
+          <output className="mono-tabular w-12 shrink-0 text-right text-lg font-semibold text-inkwell" aria-live="polite">
+            {threshold}
+          </output>
+        </div>
+        <div className="mt-1 flex justify-between text-xs text-inkwell-faint" aria-hidden>
+          <span>0 · never block</span>
+          <span>100 · strictest</span>
+        </div>
       </section>
     </>
   );

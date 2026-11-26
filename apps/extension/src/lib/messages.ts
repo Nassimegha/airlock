@@ -94,3 +94,18 @@ export function makePending(text: string, pageUrl: string | undefined, via: Pend
   const cut = cutText(text);
   return { text: cut.text, source: hostOf(pageUrl), via, at: now, truncated: cut.truncated };
 }
+
+/** Content script -> service worker: mirrors the per-site on/off state on the toolbar badge. */
+export const SET_BADGE = 'airlock/set-badge';
+
+export interface SetBadgeMessage {
+  type: typeof SET_BADGE;
+  /** '' when protection is on (no badge), 'off' when the user disabled this site. */
+  text: string;
+}
+
+export function isSetBadgeMessage(m: unknown): m is SetBadgeMessage {
+  if (!m || typeof m !== 'object') return false;
+  const o = m as Record<string, unknown>;
+  return o.type === SET_BADGE && (o.text === '' || o.text === 'off');
+}

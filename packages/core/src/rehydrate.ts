@@ -1,10 +1,11 @@
 // Restores tokens with their real values, locally. Tolerant to the ways models rewrite tokens:
-// [PERSON_1], PERSON_1, [PERSON 1], [person_1], \[PERSON_1\], 【PERSON_1】, (PERSON_1)...
+// [PERSON_1], PERSON_1, [PERSON 1], [person_1], \[PERSON_1\], 【PERSON_1】, (PERSON_1),
+// and for two-word types [NATIONAL_ID_1], NATIONAL_ID_1, [national id 1], [BANK-ACCOUNT-2]...
 import type { TokenVault } from './tokenVault';
-import { ALL_ENTITY_TYPES } from './types';
+import { TOKEN_TYPE_PATTERN } from './tokenVault';
 
 const TOKEN_RE = new RegExp(
-  `(?:(\\\\?[\\[【(])\\s*)?\\b(${ALL_ENTITY_TYPES.join('|')})[ _-]?(\\d+)\\b(?:\\s*(\\\\?[\\]】)]))?`,
+  `(?:(\\\\?[\\[【(])\\s*)?\\b(${TOKEN_TYPE_PATTERN})[ _-]?(\\d+)\\b(?:\\s*(\\\\?[\\]】)]))?`,
   'gi'
 );
 
@@ -23,7 +24,7 @@ export function rehydrateDetailed(maskedText: string, vault: TokenVault): Rehydr
     (match: string, open: string | undefined, type: string, n: string, close: string | undefined) => {
       // A bare word like "person 1" in normal prose is only a token if it is upper case or bracketed.
       if (!open && !close && type !== type.toUpperCase()) return match;
-      const entry = vault.get(`[${type}_${n}]`);
+      const entry = vault.get(`${type}_${n}`);
       if (!entry) {
         unknown.push(match);
         return match;

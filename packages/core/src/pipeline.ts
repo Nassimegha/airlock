@@ -3,22 +3,33 @@
 // HARD RULE enforced here: raw text only ever goes to `localGenerate` / `nanoGenerate`
 // (ONLY_ON_DEVICE). `cloudGenerate` only ever receives a payload built from masked text
 // that passed `leakCheck`. There is no code path that sends raw text to the cloud.
-import type { Detection, EntityType, MaskResult, PrivacyReceipt, ProtectionLevel, RouteDecision, Surface } from './types';
+import type {
+  Detection,
+  EntityType,
+  LocaleId,
+  MaskResult,
+  PrivacyReceipt,
+  ProtectionLevel,
+  RouteDecision,
+  Surface,
+} from './types';
+import { STRUCTURED_TYPES } from './types';
 import { TokenVault } from './tokenVault';
-import { detectRegex } from './regexMask';
+import { detectRegex, TYPE_PRIORITY } from './regexMask';
 import { nanoDetect, type GenerateFn } from './nanoMask';
 import { buildMask, countByType } from './mask';
-import { leakCheck, type LeakCheckResult } from './leakCheck';
+import { leakCheck, TOKEN_RE, type LeakCheckOptions, type LeakCheckResult, type LeakFinding } from './leakCheck';
 import { decideRoute, type RouterMode } from './router';
 import { rehydrateDetailed } from './rehydrate';
 import { sha256Hex } from './hash';
 import { stripAccents } from './tokenVault';
-
-const STRUCTURED: EntityType[] = ['EMAIL', 'PHONE', 'IBAN', 'RIB', 'CIN'];
+import { NAME_PARTICLES } from './lexicon';
 
 export interface AnalyzeOptions {
   customTerms?: string[];
   types?: EntityType[];
+  /** Locale packs for rule detection. Undefined means every pack (safest). */
+  locales?: LocaleId[];
   /** ONLY_ON_DEVICE generate function. When missing or failing, protection is Basic (rules only). */
   nanoGenerate?: GenerateFn;
   nanoTimeoutMs?: number;
@@ -32,7 +43,7 @@ export interface Analysis {
   protectionLevel: ProtectionLevel;
   nanoError?: string;
   nanoMs?: number;
-  options: Pick<AnalyzeOptions, 'customTerms' | 'types'>;
+  options: Pick<AnalyzeOptions, 'customTerms' | 'types' | 'locales'>;
 }
 
 export interface MaskedView {
@@ -43,7 +54,7 @@ export interface MaskedView {
 
 /** Step 1 — detection. Rules always run; Nano adds names, health, addresses... when available. */
 export async function analyze(text: string, task: string, opts: AnalyzeOptions = {}): Promise<Analysis> {
-  const ruleOpts = { customTerms: opts.customTerms, types: opts.types };
+  const ruleOpts = { customTerms: opts.customTerms, types: opts.types, locales: opts.locales };
   const textDetections = detectRegex(text, ruleOpts);
   const taskDetections = detectRegex(task, ruleOpts);
   let protectionLevel: ProtectionLevel = 'basic';
@@ -79,7 +90,7 @@ const fold = (s: string) => stripAccents(s.toLowerCase().trim());
  */
 export function maskAnalysis(analysis: Analysis, allowValues: string[] = [], vault = new TokenVault()): MaskedView {
   const allow = new Set(allowValues.map(fold));
-  const keep = (d: Detection) => STRUCTURED.includes(d.type) || !allow.has(fold(d.text));
+  const keep = (d: Detection) => STRUCTURED_TYPES.includes(d.type) || !allow.has(fold(d.text));
   const text = buildMask(analysis.text, analysis.textDetections.filter(keep), vault, analysis.options.types);
   const task = buildMask(analysis.task, analysis.taskDetections.filter(keep), vault, analysis.options.types);
   return { vault, text, task };
@@ -88,7 +99,7 @@ export function maskAnalysis(analysis: Analysis, allowValues: string[] = [], vau
 export function buildCloudPrompt(maskedTask: string, maskedText: string): string {
   return (
     'You are a careful assistant for professional work. Personal data in the document was replaced with ' +
-    'placeholder tokens such as [PERSON_1], [ORG_1] or [PHONE_1] before it reached you.\n' +
+    'placeholder tokens such as [PERSON_1], [ORG_1], [NATIONAL_ID_1] or [PHONE_1] before it reached you.\n' +
     'Rules:\n' +
     '- Keep every token exactly as written, with its square brackets, wherever you refer to that item.\n' +
     '- Never guess, invent or ask for the real values behind tokens.\n' +
@@ -103,35 +114,68 @@ export function buildLocalPrompt(task: string, text: string): string {
   return `${task || 'Summarize the text.'}\nAnswer concisely.\n\nText:\n"""\n${text}\n"""`;
 }
 
+/** Merges overlapping positional findings into spans (highest-priority type wins), sorted by start. */
+function mergeFindings(findings: LeakFinding[]): { start: number; end: number; type: EntityType }[] {
+  const spans = findings
+    .filter((f) => f.start !== undefined && f.end !== undefined && f.end > f.start)
+    .map((f) => ({ start: f.start!, end: f.end!, type: f.type }))
+    .sort((a, b) => a.start - b.start || b.end - a.end);
+  const out: { start: number; end: number; type: EntityType }[] = [];
+  for (const s of spans) {
+    const last = out[out.length - 1];
+    if (last && s.start < last.end) {
+      last.end = Math.max(last.end, s.end);
+      if (TYPE_PRIORITY[s.type] > TYPE_PRIORITY[last.type]) last.type = s.type;
+    } else {
+      out.push({ ...s });
+    }
+  }
+  return out;
+}
+
+/** Applies `re` to the text between tokens only, so a value never rewrites part of a token. */
+function replaceOutsideTokens(text: string, re: RegExp, replacement: () => string): string {
+  let out = '';
+  let cursor = 0;
+  for (const m of text.matchAll(TOKEN_RE)) {
+    out += text.slice(cursor, m.index).replace(re, replacement) + m[0];
+    cursor = (m.index ?? 0) + m[0].length;
+  }
+  return out + text.slice(cursor).replace(re, replacement);
+}
+
 /**
  * Last line of defence: replaces any vault value or structured identifier still present in a payload
  * with its token, then re-checks. Returns the cleaned payload and the final check.
+ * The pattern scan uses every locale pack (see leakCheck), whatever the team enabled for detection.
  */
 export function sanitizePayload(
   payload: string,
   vault: TokenVault,
-  opts: { customTerms?: string[]; allowValues?: string[] } = {}
+  opts: LeakCheckOptions = {}
 ): { payload: string; check: LeakCheckResult; remediated: number } {
   let check = leakCheck(payload, vault, opts);
   if (check.ok) return { payload, check, remediated: 0 };
   let out = payload;
   let remediated = 0;
-  // Replace pattern hits by position (right to left keeps indexes valid).
-  const positional = check.findings.filter((f) => f.start !== undefined).sort((a, b) => b.start! - a.start!);
-  for (const f of positional) {
-    const value = out.slice(f.start!, f.end!);
-    out = out.slice(0, f.start!) + vault.tokenFor(f.type, value) + out.slice(f.end!);
+  // 1) Findings with a position, merged when they overlap, replaced right to left (indexes stay valid).
+  for (const s of mergeFindings(check.findings).reverse()) {
+    out = out.slice(0, s.start) + vault.tokenFor(s.type, out.slice(s.start, s.end)) + out.slice(s.end);
     remediated++;
   }
-  // Replace remaining vault values anywhere in the payload.
+  // 2) Remaining vault values anywhere in the payload (never inside a token).
   for (const e of vault.entries()) {
     const forms = new Set<string>(e.variants);
-    if (e.type === 'PERSON') for (const v of e.variants) for (const w of v.split(/\s+/)) if (w.length >= 4) forms.add(w);
+    if (e.type === 'PERSON') {
+      for (const v of e.variants) {
+        for (const w of v.split(/\s+/)) if (w.length >= 4 && !NAME_PARTICLES.has(w.toLowerCase())) forms.add(w);
+      }
+    }
     for (const form of [...forms].sort((a, b) => b.length - a.length)) {
       const body = form.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
       if (!body) continue;
       const re = new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, 'giu');
-      out = out.replace(re, () => {
+      out = replaceOutsideTokens(out, re, () => {
         remediated++;
         return e.token;
       });

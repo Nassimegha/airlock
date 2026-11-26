@@ -2,6 +2,7 @@
 // Nano receives the RAW text, which is allowed because it never leaves the device.
 // It returns JSON [{type, text}]; we parse it robustly and locate every span in the original text.
 import type { Detection, EntityType } from './types';
+import { ALL_ENTITY_TYPES, LEGACY_ENTITY_TYPES } from './types';
 
 /** Calls the on-device model with a prompt and returns its raw text. Must be ONLY_ON_DEVICE. */
 export type GenerateFn = (prompt: string) => Promise<string>;
@@ -11,7 +12,24 @@ export interface NanoItem {
   text: string;
 }
 
-export const NANO_TYPES: EntityType[] = ['PERSON', 'ORG', 'HEALTH', 'ADDRESS', 'ID', 'MONEY', 'DATE', 'OTHER'];
+/**
+ * Types Nano is asked for. Rules already catch emails, IBANs and cards reliably; Nano adds names,
+ * health, addresses, and identifiers in formats no locale pack covers (any country).
+ */
+export const NANO_TYPES: EntityType[] = [
+  'PERSON',
+  'ORG',
+  'HEALTH',
+  'ADDRESS',
+  'ID',
+  'NATIONAL_ID',
+  'PASSPORT',
+  'BANK_ACCOUNT',
+  'PHONE',
+  'MONEY',
+  'DATE',
+  'OTHER',
+];
 
 /** JSON schema passed as `responseConstraint` to the Prompt API (structured output). */
 export const NANO_RESPONSE_SCHEMA = {
@@ -27,44 +45,98 @@ export const NANO_RESPONSE_SCHEMA = {
 };
 
 const SYNONYMS: Record<string, EntityType> = {
+  ...LEGACY_ENTITY_TYPES,
   NAME: 'PERSON',
   PERSON_NAME: 'PERSON',
+  FULL_NAME: 'PERSON',
+  FIRST_NAME: 'PERSON',
+  LAST_NAME: 'PERSON',
+  SURNAME: 'PERSON',
   PEOPLE: 'PERSON',
   PER: 'PERSON',
   ORGANIZATION: 'ORG',
   ORGANISATION: 'ORG',
   COMPANY: 'ORG',
+  EMPLOYER: 'ORG',
+  INSTITUTION: 'ORG',
   LOCATION: 'ADDRESS',
   LOC: 'ADDRESS',
   PLACE: 'ADDRESS',
+  STREET: 'ADDRESS',
+  STREET_ADDRESS: 'ADDRESS',
+  POSTCODE: 'ADDRESS',
+  POSTAL_CODE: 'ADDRESS',
+  ZIP: 'ADDRESS',
+  ZIP_CODE: 'ADDRESS',
+  CITY: 'ADDRESS',
   MEDICAL: 'HEALTH',
+  MEDICAL_CONDITION: 'HEALTH',
   CONDITION: 'HEALTH',
   DIAGNOSIS: 'HEALTH',
+  DISEASE: 'HEALTH',
+  MEDICATION: 'HEALTH',
+  TREATMENT: 'HEALTH',
   AMOUNT: 'MONEY',
   SALARY: 'MONEY',
   IDENTIFIER: 'ID',
   NUMBER: 'ID',
+  CASE_NUMBER: 'ID',
+  REFERENCE: 'ID',
+  NATIONALID: 'NATIONAL_ID',
+  NATIONAL_ID_NUMBER: 'NATIONAL_ID',
+  SSN: 'NATIONAL_ID',
+  SOCIAL_SECURITY: 'NATIONAL_ID',
+  SOCIAL_SECURITY_NUMBER: 'NATIONAL_ID',
+  NATIONAL_INSURANCE_NUMBER: 'NATIONAL_ID',
+  NI_NUMBER: 'NATIONAL_ID',
+  NIR: 'NATIONAL_ID',
+  TAX_ID: 'NATIONAL_ID',
+  AADHAAR: 'NATIONAL_ID',
+  PAN: 'NATIONAL_ID',
+  DNI: 'NATIONAL_ID',
+  PASSPORT_NUMBER: 'PASSPORT',
+  BANK: 'BANK_ACCOUNT',
+  BANKACCOUNT: 'BANK_ACCOUNT',
+  BANK_ACCOUNT_NUMBER: 'BANK_ACCOUNT',
+  ACCOUNT_NUMBER: 'BANK_ACCOUNT',
+  ROUTING_NUMBER: 'BANK_ACCOUNT',
+  SORT_CODE: 'BANK_ACCOUNT',
+  CREDIT_CARD: 'CARD',
+  CREDIT_CARD_NUMBER: 'CARD',
+  CARD_NUMBER: 'CARD',
+  DEBIT_CARD: 'CARD',
+  PAYMENT_CARD: 'CARD',
   PHONE_NUMBER: 'PHONE',
+  TELEPHONE: 'PHONE',
+  MOBILE: 'PHONE',
   EMAIL_ADDRESS: 'EMAIL',
+  E_MAIL: 'EMAIL',
+  DOB: 'DATE',
+  DATE_OF_BIRTH: 'DATE',
+  BIRTH_DATE: 'DATE',
+  BIRTHDATE: 'DATE',
 };
 
+/** Maps a model label ("national id", "Bank-Account", "SSN", "credit card"...) to an entity type. */
 export function normalizeNanoType(raw: string): EntityType | null {
-  const t = String(raw || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
-  const all: EntityType[] = [
-    'PERSON', 'ORG', 'HEALTH', 'ADDRESS', 'ID', 'MONEY', 'PHONE', 'EMAIL', 'IBAN', 'CIN', 'RIB', 'DATE', 'CUSTOM', 'OTHER',
-  ];
-  if ((all as string[]).includes(t)) return t as EntityType;
+  const t = String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_')
+    .replace(/[^A-Z0-9_]/g, '');
+  if ((ALL_ENTITY_TYPES as string[]).includes(t)) return t as EntityType;
   return SYNONYMS[t] ?? null;
 }
 
 export function buildNanoPrompt(text: string, customTerms: string[] = []): string {
   const terms = customTerms.length ? `\nAlso treat these team terms as sensitive: ${customTerms.join(', ')}.` : '';
   return (
-    'You are a privacy filter. Find every piece of personal or confidential data in the text below.\n' +
+    'You are a privacy filter. Find every piece of personal or confidential data in the text below, in any language and from any country.\n' +
     'Types: PERSON (names of people, including first names alone), ORG (companies, clinics, banks, courts), ' +
-    'HEALTH (illnesses, diagnoses, treatments, sick leave), ADDRESS (streets, neighbourhoods, buildings), ' +
-    'ID (case, file, contract or ID numbers), MONEY (amounts, salaries), DATE (birth dates, specific dates), ' +
-    'OTHER (anything else that identifies a person).' +
+    'HEALTH (illnesses, diagnoses, treatments, medications, sick leave), ADDRESS (streets, postcodes, buildings), ' +
+    'ID (case, file, contract, member or invoice numbers), NATIONAL_ID (national ID, social security or tax numbers of a person), ' +
+    'PASSPORT (passport numbers), BANK_ACCOUNT (bank account, routing or sort-code numbers), PHONE (phone numbers in any format), ' +
+    'MONEY (amounts, salaries), DATE (birth dates, specific dates), OTHER (anything else that identifies a person).' +
     terms +
     '\nCopy each value EXACTLY as it appears in the text. Do not explain.\n' +
     'Answer only with a JSON array like [{"type":"PERSON","text":"..."}]. Answer [] if nothing is sensitive.\n\n' +

@@ -1,15 +1,25 @@
+/**
+ * Generic entity types. Country-specific formats (US SSN, UK NI number, Moroccan CIN, Indian
+ * Aadhaar...) all map to these, so tokens and dashboards read the same in every country.
+ */
 export type EntityType =
   | 'PERSON'
   | 'ORG'
   | 'HEALTH'
   | 'ADDRESS'
+  /** Case, file, contract, member, invoice and other reference numbers. */
   | 'ID'
+  /** National and social security IDs: SSN, UK NI number, French NIR, Moroccan CIN, Aadhaar, PAN, DNI... */
+  | 'NATIONAL_ID'
+  | 'PASSPORT'
   | 'MONEY'
   | 'PHONE'
   | 'EMAIL'
   | 'IBAN'
-  | 'CIN'
-  | 'RIB'
+  /** Bank account details: Moroccan RIB, UK sort code + account, US routing + account (when labelled). */
+  | 'BANK_ACCOUNT'
+  /** Payment card numbers (Luhn-validated). */
+  | 'CARD'
   | 'DATE'
   | 'CUSTOM'
   | 'OTHER';
@@ -20,33 +30,64 @@ export const ALL_ENTITY_TYPES: EntityType[] = [
   'HEALTH',
   'ADDRESS',
   'ID',
+  'NATIONAL_ID',
+  'PASSPORT',
   'MONEY',
   'PHONE',
   'EMAIL',
   'IBAN',
-  'CIN',
-  'RIB',
+  'BANK_ACCOUNT',
+  'CARD',
   'DATE',
   'CUSTOM',
   'OTHER',
 ];
 
 /** Default set of types that get masked (mirrors Remote Config `masked_entity_types`). */
-export const DEFAULT_MASKED_TYPES: EntityType[] = [
-  'PERSON',
-  'ORG',
-  'HEALTH',
-  'ADDRESS',
-  'ID',
-  'MONEY',
-  'PHONE',
+export const DEFAULT_MASKED_TYPES: EntityType[] = ALL_ENTITY_TYPES.filter((t) => t !== 'OTHER');
+
+/**
+ * Structured identifiers: always masked, whatever the policy says. The user cannot un-mask them,
+ * and the leak check catches them by pattern even when detection missed them.
+ */
+export const STRUCTURED_TYPES: EntityType[] = [
   'EMAIL',
+  'PHONE',
   'IBAN',
-  'CIN',
-  'RIB',
-  'DATE',
-  'CUSTOM',
+  'BANK_ACCOUNT',
+  'CARD',
+  'NATIONAL_ID',
+  'PASSPORT',
 ];
+
+export function isStructuredType(type: EntityType): boolean {
+  return STRUCTURED_TYPES.includes(type);
+}
+
+/** Type names used before the locale packs (kept so old policies and Remote Config values still work). */
+export const LEGACY_ENTITY_TYPES: Readonly<Record<string, EntityType>> = {
+  CIN: 'NATIONAL_ID',
+  RIB: 'BANK_ACCOUNT',
+};
+
+/** Maps a list of type names (policy, Remote Config) to known types: legacy names are renamed, unknown ones dropped. */
+export function normalizeEntityTypes(list: readonly string[] | null | undefined): EntityType[] {
+  const out = new Set<EntityType>();
+  for (const raw of list ?? []) {
+    const t = String(raw).trim().toUpperCase();
+    const type = (ALL_ENTITY_TYPES as string[]).includes(t) ? (t as EntityType) : LEGACY_ENTITY_TYPES[t];
+    if (type) out.add(type);
+  }
+  return [...out];
+}
+
+/**
+ * Country locale packs. The international core (emails, international phones, IBAN, cards,
+ * passports, dates, amounts...) is always on; each pack adds one country's or region's formats.
+ */
+export type LocaleId = 'US' | 'UK' | 'EU' | 'FR' | 'MA' | 'IN';
+
+export const ALL_LOCALES: LocaleId[] = ['US', 'UK', 'EU', 'FR', 'MA', 'IN'];
 
 /** Where a detection came from. */
 export type DetectionSource = 'rule' | 'nano' | 'custom' | 'propagated';
@@ -115,6 +156,8 @@ export interface TeamPolicy {
   name: string;
   customTerms: string[];
   entityTypes: EntityType[];
+  /** Enabled locale packs. Missing means every pack (the safest default); [] means the international core only. */
+  locales?: LocaleId[];
   updatedAt: number | string | unknown;
   updatedBy: string;
 }

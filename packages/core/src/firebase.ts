@@ -29,7 +29,7 @@ import {
 import { NANO_RESPONSE_SCHEMA, type GenerateFn } from './nanoMask';
 import type { CloudResult } from './pipeline';
 import type { EntityType } from './types';
-import { DEFAULT_MASKED_TYPES } from './types';
+import { DEFAULT_MASKED_TYPES, normalizeEntityTypes } from './types';
 
 export type AIInstance = ReturnType<typeof getAI>;
 
@@ -128,10 +128,7 @@ export function readRemoteSettings(): RemoteSettings {
   return {
     cloudModel: str('cloud_model') || REMOTE_DEFAULTS.cloud_model,
     routerMode: str('router_mode') || 'auto',
-    maskedEntityTypes: str('masked_entity_types')
-      .split(',')
-      .map((s) => s.trim().toUpperCase())
-      .filter(Boolean) as EntityType[],
+    maskedEntityTypes: normalizeEntityTypes(str('masked_entity_types').split(',')),
     featureOutbox: bool('feature_outbox'),
     featureGrounding: bool('feature_grounding'),
   };

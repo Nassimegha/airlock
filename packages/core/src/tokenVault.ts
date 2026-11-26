@@ -1,7 +1,11 @@
-// Token vault: maps sensitive values to stable tokens like [PERSON_1]. Lives only on the device.
+// Token vault: maps sensitive values to stable tokens like [PERSON_1] or [NATIONAL_ID_2].
+// Lives only on the device.
 // - The same value always gets the same token (normalised: case, accents, spacing, phone prefixes).
-// - Name aliases merge: "Benali" or "Mr Benali" reuse the token of "Youssef Benali".
+// - Name aliases merge: "Benali" or "Mr Benali" reuse the token of "Youssef Benali", and
+//   "Mr van der Berg" reuses "Pieter van der Berg" (surname particles are ignored).
 import type { Detection, EntityType } from './types';
+import { ALL_ENTITY_TYPES } from './types';
+import { NAME_PARTICLES } from './lexicon';
 
 export interface VaultEntry {
   token: string; // e.g. "[PERSON_1]"
@@ -15,56 +19,75 @@ export interface VaultEntry {
 }
 
 const NAME_LIKE: EntityType[] = ['PERSON', 'CUSTOM', 'ORG'];
+const NUMBER_LIKE: EntityType[] = ['IBAN', 'BANK_ACCOUNT', 'CARD', 'NATIONAL_ID', 'PASSPORT', 'ID'];
 const TITLE_WORDS = new Set([
-  'mr', 'mrs', 'ms', 'miss', 'mx', 'dr', 'prof', 'pr', 'mme', 'mlle', 'me', 'maitre', 'docteur', 'sir', 'madam', 'm',
+  'mr', 'mrs', 'ms', 'miss', 'mx', 'dr', 'prof', 'pr', 'mme', 'mlle', 'me', 'maitre', 'docteur', 'sir', 'dame',
+  'madam', 'm', 'herr', 'frau', 'sr', 'sra', 'srta', 'dhr', 'mevr', 'shri', 'smt',
 ]);
-const PARTICLES = new Set(['el', 'al', 'ben', 'bel', 'ait', 'ou', 'bin', 'bint', 'de', 'du', 'la', 'le']);
+
+/**
+ * Regex source matching a token type with loose separators ("NATIONAL_ID", "national id",
+ * "NATIONAL-ID"). Longest types first so "NATIONAL_ID" is never read as "ID".
+ */
+export const TOKEN_TYPE_PATTERN = [...ALL_ENTITY_TYPES]
+  .sort((a, b) => b.length - a.length)
+  .map((t) => t.split('_').join('[ _-]?'))
+  .join('|');
+
+const TYPE_BY_COMPACT = new Map<string, EntityType>(ALL_ENTITY_TYPES.map((t) => [t.replace(/_/g, ''), t]));
+const CANONICAL_RE = new RegExp(`(?<![A-Za-z])(${TOKEN_TYPE_PATTERN})[ _-]?(\\d+)(?!\\d)`, 'i');
+
+/** Entity type written with any case or separator ("bank account" -> BANK_ACCOUNT). */
+export function tokenTypeOf(raw: string): EntityType | undefined {
+  return TYPE_BY_COMPACT.get(raw.toUpperCase().replace(/[ _-]/g, ''));
+}
 
 export function stripAccents(s: string): string {
   return s.normalize('NFD').replace(/[̀-ͯ]/g, '');
 }
 
-/** Significant words of a name (lowercase, no accents, no titles). */
+/** Significant words of a name (lowercase, no accents, no titles). "O'Neil" -> "oneil", "Mc Donald" -> "mcdonald". */
 export function nameWords(text: string): string[] {
-  return stripAccents(text.toLowerCase())
+  const words = stripAccents(text.toLowerCase())
+    .replace(/(^|[^a-z])([od])['’](?=[a-z])/g, '$1$2')
     .replace(/[^a-z0-9\s'-]/g, ' ')
     .split(/[\s'-]+/)
     .filter((w) => w && !TITLE_WORDS.has(w));
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    out.push(words[i] === 'mc' && i + 1 < words.length ? words[i] + words[++i] : words[i]);
+  }
+  return out;
 }
 
 export function normalizeValue(type: EntityType, text: string): string {
   const t = text.trim();
-  switch (type) {
-    case 'PHONE': {
-      const d = t.replace(/\D/g, '');
-      // +212 6xx / 00212 6xx / 06xx all map to the same 9 trailing digits.
-      return d.length >= 9 ? d.slice(-9) : d;
-    }
-    case 'RIB':
-    case 'IBAN':
-    case 'CIN':
-    case 'ID':
-      return t.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-    case 'MONEY':
-      return t.replace(/[\s\u00A0\u202F]/g, '').toUpperCase();
-    case 'EMAIL':
-      return t.toLowerCase();
-    default:
-      return nameWords(t).join(' ');
+  if (type === 'PHONE') {
+    const d = t.replace(/\D/g, '');
+    // +212 6xx / 00212 6xx / 06xx (or +44 7700 / 07700) map to the same 9 trailing digits.
+    return d.length >= 9 ? d.slice(-9) : d;
   }
+  if (NUMBER_LIKE.includes(type)) return t.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  // `\s` also covers no-break and narrow no-break spaces ("4 800 MAD", "1 250 €").
+  if (type === 'MONEY') return t.replace(/\s/g, '').toUpperCase();
+  if (type === 'EMAIL') return t.toLowerCase();
+  return nameWords(t).join(' ');
 }
 
-/** Accepts "[PERSON_1]", "PERSON_1", "person 1"... and returns "[PERSON_1]". */
+/** Accepts "[PERSON_1]", "PERSON_1", "person 1", "[national id 2]"... and returns "[PERSON_1]" / "[NATIONAL_ID_2]". */
 export function canonicalToken(token: string): string | null {
-  const m = /([A-Za-z]+)[ _-]?(\d+)/.exec(token);
+  const m = CANONICAL_RE.exec(token);
   if (!m) return null;
-  return `[${m[1].toUpperCase()}_${m[2]}]`;
+  const type = tokenTypeOf(m[1]);
+  return type ? `[${type}_${m[2]}]` : null;
 }
 
 export interface SerializedVault {
   counters: Record<string, number>;
   entries: { token: string; type: EntityType; value: string; variants: string[]; keys: string[] }[];
 }
+
+type PendingGroup = { entry: Omit<VaultEntry, 'token'>; firstStart: number; idx: number[] };
 
 export class TokenVault {
   private list: VaultEntry[] = [];
@@ -98,7 +121,7 @@ export class TokenVault {
       type: entity.type,
       value: entity.text,
       variants: new Set([entity.text]),
-      keys: new Set([`${entity.type}:${normalizeValue(entity.type, entity.text)}`]),
+      keys: new Set([`${keyType(entity.type)}:${normalizeValue(entity.type, entity.text)}`]),
     };
     this.addEntry(entry);
   }
@@ -118,6 +141,7 @@ export class TokenVault {
   /**
    * Assigns tokens to detections. Longer names are matched first so short aliases join them,
    * then brand-new entries are numbered in order of first appearance in the text.
+   * An alias that fits several people ("Carter" with two Carters) gets its own token.
    */
   assign(detections: Detection[]): string[] {
     const tokens: string[] = new Array(detections.length);
@@ -126,7 +150,7 @@ export class TokenVault {
       .sort((a, b) => b.words - a.words || b.d.text.length - a.d.text.length || a.d.start - b.d.start);
 
     // Pending groups (not yet numbered) are created here and numbered afterwards.
-    const pending: { entry: Omit<VaultEntry, 'token'> & { token?: string }; firstStart: number; idx: number[] }[] = [];
+    const pending: PendingGroup[] = [];
 
     for (const { d, i } of order) {
       const key = `${keyType(d.type)}:${normalizeValue(d.type, d.text)}`;
@@ -136,7 +160,9 @@ export class TokenVault {
         tokens[i] = entry.token;
         continue;
       }
-      const group = pending.find((p) => p.entry.keys.has(key) || aliasMatch(p.entry, d));
+      const exact = pending.find((p) => p.entry.keys.has(key));
+      const aliases = exact ? [] : pending.filter((p) => aliasMatch(p.entry, d));
+      const group = exact ?? (aliases.length === 1 ? aliases[0] : undefined);
       if (group) {
         group.entry.variants.add(d.text);
         group.entry.keys.add(key);
@@ -156,7 +182,7 @@ export class TokenVault {
     for (const p of pending) {
       const n = (this.counters[p.entry.type] ?? 0) + 1;
       this.counters[p.entry.type] = n;
-      const entry: VaultEntry = { ...p.entry, token: `[${p.entry.type}_${n}]` } as VaultEntry;
+      const entry: VaultEntry = { ...p.entry, token: `[${p.entry.type}_${n}]` };
       this.addEntry(entry);
       for (const i of p.idx) tokens[i] = entry.token;
     }
@@ -217,16 +243,21 @@ function keyType(type: EntityType): string {
   return NAME_LIKE.includes(type) ? 'NAME' : type;
 }
 
+/** Name words that identify someone: no particles ("van", "de", "el", "ben"...), at least 3 letters. */
+function significant(words: string[]): string[] {
+  return words.filter((w) => !NAME_PARTICLES.has(w) && w.length >= 3);
+}
+
 function aliasMatch(entry: Pick<VaultEntry, 'type' | 'variants'>, d: Detection): boolean {
   if (!NAME_LIKE.includes(entry.type) || !NAME_LIKE.includes(d.type)) return false;
   // ORG only aliases ORG (and custom terms), never people.
   if ((entry.type === 'ORG') !== (d.type === 'ORG') && entry.type !== 'CUSTOM' && d.type !== 'CUSTOM') return false;
-  const words = nameWords(d.text).filter((w) => !PARTICLES.has(w) && w.length >= 3);
+  const words = significant(nameWords(d.text));
   if (!words.length) return false;
   for (const v of entry.variants) {
     const vw = new Set(nameWords(v));
     if (words.every((w) => vw.has(w))) return true;
-    const vSig = [...vw].filter((w) => !PARTICLES.has(w) && w.length >= 3);
+    const vSig = significant([...vw]);
     const dw = new Set(nameWords(d.text));
     if (vSig.length && vSig.every((w) => dw.has(w))) return true;
   }

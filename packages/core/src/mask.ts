@@ -2,8 +2,7 @@
 import type { Detection, Entity, EntityType, MaskResult } from './types';
 import { TokenVault, nameWords } from './tokenVault';
 import { resolveOverlaps, filterTypes } from './regexMask';
-
-const PARTICLES = new Set(['el', 'al', 'ben', 'bel', 'ait', 'ou', 'bin', 'bint', 'de', 'du', 'la', 'le']);
+import { NAME_PARTICLES } from './lexicon';
 
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -20,7 +19,8 @@ function findAll(text: string, needle: string, type: EntityType, out: Detection[
 
 /**
  * Propagation: once a value is detected anywhere, every other occurrence is masked too.
- * For people, each significant name part ("Benali" from "Youssef Benali") is also propagated.
+ * For people, each significant name part ("Benali" from "Youssef Benali", "Berg" from
+ * "Pieter van der Berg") is also propagated; particles ("van", "de", "El") are not.
  */
 export function propagate(text: string, detections: Detection[]): Detection[] {
   const extra: Detection[] = [];
@@ -34,7 +34,7 @@ export function propagate(text: string, detections: Detection[]): Detection[] {
     if (d.type === 'PERSON') {
       const parts = d.text.split(/[\s-]+/).filter((p) => {
         const w = nameWords(p)[0];
-        return w && w.length >= 3 && !PARTICLES.has(w) && /^\p{Lu}/u.test(p);
+        return w && w.length >= 3 && !NAME_PARTICLES.has(w) && /^\p{Lu}/u.test(p);
       });
       if (parts.length > 1) {
         for (const p of parts) {
@@ -49,14 +49,17 @@ export function propagate(text: string, detections: Detection[]): Detection[] {
   return [...detections, ...extra];
 }
 
-/** Builds the masked text. Detections may overlap; they are resolved first. */
+/**
+ * Builds the masked text. Detections are propagated, filtered by type (structured identifiers are
+ * always kept), then overlapping spans are merged.
+ */
 export function buildMask(
   text: string,
   detections: Detection[],
   vault: TokenVault,
   types?: EntityType[]
 ): MaskResult {
-  const resolved = filterTypes(resolveOverlaps(text, propagate(text, detections)), types);
+  const resolved = resolveOverlaps(text, filterTypes(propagate(text, detections), types));
   const tokens = vault.assign(resolved);
   const entities: Entity[] = resolved.map((d, i) => ({
     id: `${d.start}-${d.end}`,

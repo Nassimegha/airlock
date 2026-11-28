@@ -4,6 +4,7 @@
 // mirrored in firestore.rules. See docs/plan-team-spaces.md.
 import type { EntityType, LocaleId, SealMode } from './types';
 import { normalizeLocales } from './locales';
+import { DEFAULT_BLOCK_THRESHOLD } from './guard/privacyScore';
 
 /** Invite codes are 10 chars from an unambiguous alphabet (no 0/O/1/I). */
 export const INVITE_CODE_LENGTH = 10;
@@ -152,6 +153,22 @@ export function normalizeScoreThreshold(value: unknown): number | undefined {
 /** Keeps a valid masking mode; anything else stays undefined (stored value kept). */
 export function normalizeMaskingMode(value: unknown): SealMode | undefined {
   return value === 'tokens' || value === 'fakes' ? value : undefined;
+}
+
+/**
+ * Effective seal mode. Precedence: team policy > Remote Config default >
+ * 'tokens'. Every input is normalized, so garbage can never enable fakes.
+ */
+export function resolveSealMode(policyMode?: unknown, rcDefault?: unknown): SealMode {
+  return normalizeMaskingMode(policyMode) ?? normalizeMaskingMode(rcDefault) ?? 'tokens';
+}
+
+/**
+ * Effective score threshold. Precedence: team policy > fallback
+ * (DEFAULT_BLOCK_THRESHOLD). Always a whole 0-100 number.
+ */
+export function resolveScoreThreshold(policyThreshold?: unknown, fallback = DEFAULT_BLOCK_THRESHOLD): number {
+  return normalizeScoreThreshold(policyThreshold) ?? normalizeScoreThreshold(fallback) ?? 50;
 }
 
 /**

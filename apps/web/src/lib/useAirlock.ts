@@ -8,6 +8,7 @@ import {
   flushOutbox,
   IdbOutboxStore,
   rehydrate,
+  resolveSealMode,
   TokenVault,
   type Analysis,
   type EntityType,
@@ -65,7 +66,17 @@ export function useAirlock() {
   const { settings, policy, online, nano, user, teamId } = useSession();
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [allow, setAllow] = useState<string[]>([]);
-  const [seal, setSeal] = useState<SealChoice>({ mode: 'tokens' });
+  // Seal default: team policy > Remote Config > tokens. Follows live policy/RC
+  // until the user picks explicitly (reseal), which wins from then on.
+  const [seal, setSeal] = useState<SealChoice>(() => ({
+    mode: resolveSealMode(policy.maskingMode, settings.fakeIdentityDefault),
+  }));
+  const sealTouched = useRef(false);
+  useEffect(() => {
+    if (sealTouched.current) return;
+    const mode = resolveSealMode(policy.maskingMode, settings.fakeIdentityDefault);
+    setSeal((s) => (s.mode === mode ? s : { mode }));
+  }, [policy.maskingMode, settings.fakeIdentityDefault]);
   const [masking, setMasking] = useState(false);
   const [maskError, setMaskError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
@@ -140,6 +151,7 @@ export function useAirlock() {
 
   /** Switches tokens/fakes on the current analysis without re-running detection. */
   const reseal = useCallback((choice: SealChoice) => {
+    sealTouched.current = true;
     setSeal(choice);
     setOutput(null);
   }, []);

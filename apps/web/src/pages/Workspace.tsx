@@ -5,10 +5,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'framer-motion';
 import { Eye, FileText, Inbox, OctagonX, RotateCcw, ScanLine, Send, WifiOff } from 'lucide-react';
 import {
-  DEFAULT_BLOCK_THRESHOLD,
   detectRegex,
   FakeMapper,
   leakCheck,
+  resolveScoreThreshold,
   SAMPLE_CASES,
   scoreDetections,
   type Detection,
@@ -61,7 +61,12 @@ function WorkspaceInner() {
   const [task, setTask] = useState('');
   const [force, setForce] = useState<ForceRoute>('auto');
   const [fakeMode, setFakeMode] = useState(false);
-  const [threshold, setThreshold] = useState(DEFAULT_BLOCK_THRESHOLD);
+  // Team policy default until the user drags the slider (local override wins after that).
+  const [threshold, setThreshold] = useState(() => resolveScoreThreshold(policy.scoreThreshold));
+  const thresholdTouched = useRef(false);
+  useEffect(() => {
+    if (!thresholdTouched.current) setThreshold(resolveScoreThreshold(policy.scoreThreshold));
+  }, [policy.scoreThreshold]);
   const [phase, setPhase] = useState<ChamberPhase>('idle');
   const [announce, setAnnounce] = useState('');
   const [payloadOpen, setPayloadOpen] = useState(false);
@@ -727,6 +732,7 @@ function WorkspaceInner() {
             riskLine={riskLine}
             threshold={threshold}
             onThreshold={(n) => {
+              thresholdTouched.current = true;
               setThreshold(n);
               if (masked && !stale) setAnnounce(`Threshold set to ${n} out of 100.`);
             }}

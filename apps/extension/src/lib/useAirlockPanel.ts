@@ -9,6 +9,7 @@ import {
   flushOutbox,
   IdbOutboxStore,
   rehydrate,
+  resolveSealMode,
   TokenVault,
   DEFAULT_CUSTOM_TERMS,
   type Analysis,
@@ -71,7 +72,17 @@ export function useAirlockPanel({
 }) {
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [allow, setAllow] = useState<string[]>([]);
-  const [seal, setSeal] = useState<SealChoice>({ mode: 'tokens' });
+  // Seal default from Remote Config (no team policy without sign-in). Follows live
+  // RC until the user picks explicitly (reseal), which wins from then on.
+  const [seal, setSeal] = useState<SealChoice>(() => ({
+    mode: resolveSealMode(undefined, settings.fakeIdentityDefault),
+  }));
+  const sealTouched = useRef(false);
+  useEffect(() => {
+    if (sealTouched.current) return;
+    const mode = resolveSealMode(undefined, settings.fakeIdentityDefault);
+    setSeal((s) => (s.mode === mode ? s : { mode }));
+  }, [settings.fakeIdentityDefault]);
   const [masking, setMasking] = useState(false);
   const [running, setRunning] = useState(false);
   const [output, setOutput] = useState<RunOutput | null>(null);
@@ -138,6 +149,7 @@ export function useAirlockPanel({
 
   /** Switches tokens/fakes on the current analysis without re-running detection. */
   const reseal = useCallback((choice: SealChoice) => {
+    sealTouched.current = true;
     setSeal(choice);
     setOutput(null);
   }, []);

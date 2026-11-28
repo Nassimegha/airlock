@@ -11,6 +11,8 @@ import {
   normalizeMaskingMode,
   normalizePolicyPatch,
   normalizeScoreThreshold,
+  resolveScoreThreshold,
+  resolveSealMode,
   validateInviteJoin,
   validateInviteOptions,
   type PolicyPatch,
@@ -235,5 +237,27 @@ describe('policy round-trip against a fake store', () => {
     store.save({ customTerms: [], entityTypes: [], scoreThreshold: 250, maskingMode: 'bogus' as never });
     expect(store.read().scoreThreshold).toBe(100);
     expect(store.read()).not.toHaveProperty('maskingMode');
+  });
+});
+
+describe('policy defaults resolution', () => {
+  it('prefers team policy over Remote Config over tokens', () => {
+    expect(resolveSealMode('fakes', 'tokens')).toBe('fakes');
+    expect(resolveSealMode('tokens', 'fakes')).toBe('tokens');
+    expect(resolveSealMode(undefined, 'fakes')).toBe('fakes');
+    expect(resolveSealMode(undefined, undefined)).toBe('tokens');
+  });
+
+  it('never lets garbage enable fakes', () => {
+    expect(resolveSealMode('bogus', 'also-bogus')).toBe('tokens');
+    expect(resolveSealMode(null, 0)).toBe('tokens');
+  });
+
+  it('prefers team policy threshold over the fallback', () => {
+    expect(resolveScoreThreshold(70)).toBe(70);
+    expect(resolveScoreThreshold(undefined)).toBe(50);
+    expect(resolveScoreThreshold(undefined, 80)).toBe(80);
+    expect(resolveScoreThreshold(250)).toBe(100);
+    expect(resolveScoreThreshold('bogus')).toBe(50);
   });
 });

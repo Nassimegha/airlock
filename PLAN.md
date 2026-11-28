@@ -9,7 +9,10 @@ Status as of 25 Nov 2026 (night). `[x]` done and verified, `[~]` done but not ve
 - [x] Phase 3 extension + teams: in-page intercept/rehydrate (mock-harness proven), light restyle, team spaces backend + UI, kill switch (297 core + 70 ext tests, gates green)
 - [~] Phase 3 needs real Chrome: real-site runs, Nano paths, signed-in Firestore verification, rules compile at deploy
 - [ ] Phase 4 Android: share sheet, Nano on S25 (Basic fallback if Nano unavailable by Sat 14:00)
-- [ ] Evidence pack (`docs/evidence/` + `pnpm bench` metrics), architecture diagram, README, video script, submission text, deploy, final review
+- [x] Policy consumption: seal/threshold defaults from team policy > Remote Config (tested resolvers, both apps)
+- [x] README (V2 shape + diagram + hero shots), architecture diagram (SVG+PNG), video script, submission text, evidence pack + bench
+- [x] Final review: HARD RULE audit (all cloud calls sealed), secrets sweep clean, all README links resolve, gates green (300 core + 70 ext)
+- [ ] Deploy, real-Chrome verification passes, Android (waiting on user setup)
 
 ## Core logic (`packages/core`)
 - [x] `regexMask`: Moroccan + international patterns, team custom terms, overlap resolution
